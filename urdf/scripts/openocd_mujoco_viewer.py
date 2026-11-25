@@ -264,6 +264,31 @@ def _drain_stream(stream, log_buf: collections.deque, tag: str):
             pass
 
 
+def pick_free_port(host: str, preferred: int) -> int:
+    """Return `preferred` if bindable on Windows (all/target addr), else pick an ephemeral free port."""
+    for test_host in ("", host):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            s.bind((test_host, preferred))
+        except OSError:
+            s.close()
+            break
+        s.close()
+    else:
+        return preferred
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("", 0))
+        chosen = s.getsockname()[1]
+    finally:
+        s.close()
+    print(f"[INFO] TCL port {preferred} is unavailable/reserved, using free port {chosen}")
+    return chosen
+
+
 def launch_openocd(args):
     openocd_bin = find_tool(args.openocd_bin, DEFAULT_OPENOCD_FALLBACK)
     bin_path = Path(openocd_bin).resolve()
@@ -481,7 +506,8 @@ def main() -> int:
             print(f"Coalesced read  0x{coalesced_span[0]:08x} ({coalesced_span[1]} words / request)")
 
         if not args.connect_only:
-            print(f"Starting OpenOCD (probe={args.probe}, target={args.target}, swd={args.speed} kHz)...")
+            args.port = pick_free_port(args.host, args.port)
+            print(f"Starting OpenOCD (probe={args.probe}, target={args.target}, swd={args.speed} kHz, port={args.port})...")
             openocd_proc, openocd_logs = launch_openocd(args)
 
         client = OpenOCDTclClient(host=args.host, port=args.port, timeout=1.0)

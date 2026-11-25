@@ -313,7 +313,7 @@ bool Class_RoboticArm_Kinematics::Ikine(const Struct_URDF_Pose &target_pose,
             const float q2 = Wrap_PI(Axis_Sign[1] * q2t);
             const float q3 = Wrap_PI(Axis_Sign[2] * q3t);
 
-            // 4. 在规范 +Z 空间求解球腕 (q4t, q5t, q6t)：R_w = Rf4^T * R_0_3^T * R_0_6 = Rz(q4t) * Ry(-q5t) * Rz(pi + q6t)
+            // 4. 在规范 +Z 空间求解球腕 (q4t, q5t, q6t)：R_w = Rf4^T * R_0_3^T * R_0_6 = Rz(q4t) * Ry(+q5t) * Rz(q6t)
             float R_0_3[9];
             Compute_R_0_3(q1, q2, q3, R_0_3);
 
@@ -334,7 +334,7 @@ bool Class_RoboticArm_Kinematics::Ikine(const Struct_URDF_Pose &target_pose,
 
             if (s5_abs < Wrist_Singularity_Eps)
             {
-                // 腕部奇异：锁住 q4 为参考角，求解唯一匹配的 q6
+                // 腕部奇异：锁住 q4 为参考角，并用良态和差角 (q4+q6 / q4-q6) 求解唯一匹配的 q6
                 is_singular = true;
                 wrist_num = 1U;
                 const float q4_lock = Clamp(q_ref_safe[3], Model->joints[3].q_min, Model->joints[3].q_max);
@@ -344,12 +344,14 @@ bool Class_RoboticArm_Kinematics::Ikine(const Struct_URDF_Pose &target_pose,
                 if (c5 >= 0.0f)
                 {
                     q5t = 0.0f;
-                    q6t = Wrap_PI(atan2f(-R_w[3], -R_w[0]) - q4t);
+                    const float q_sum = atan2f(R_w[3] - R_w[1], R_w[0] + R_w[4]);
+                    q6t = Wrap_PI(q_sum - q4t);
                 }
                 else
                 {
                     q5t = kPi;
-                    q6t = Wrap_PI(q4t - atan2f(R_w[3], R_w[0]));
+                    const float q_diff = atan2f(-(R_w[1] + R_w[3]), R_w[4] - R_w[0]);
+                    q6t = Wrap_PI(q4t - q_diff);
                 }
                 wrist_cands[0][0] = q4_lock;
                 wrist_cands[0][1] = Wrap_PI(Axis_Sign[4] * q5t);
@@ -358,13 +360,17 @@ bool Class_RoboticArm_Kinematics::Ikine(const Struct_URDF_Pose &target_pose,
             else
             {
                 wrist_num = 2U;
+                // 借助 O(1+|c5|) 良态项计算 q4t±q6t，消除 |sin(q5)| 很小时 q4t 与 q6t 各自反三角导致的截断噪声叠加
+                const bool pos_c5 = (c5 >= 0.0f);
+                const float q_combo = pos_c5 ? atan2f(R_w[3] - R_w[1], R_w[0] + R_w[4])
+                                             : atan2f(-(R_w[1] + R_w[3]), R_w[4] - R_w[0]);
                 const float s5_signs[2] = {1.0f, -1.0f};
                 for (uint8_t w = 0U; w < 2U; ++w)
                 {
                     const float sign5 = s5_signs[w];
-                    const float q4t = atan2f(-sign5 * R_w[5], -sign5 * R_w[2]);
+                    const float q4t = atan2f(sign5 * R_w[5], sign5 * R_w[2]);
                     const float q5t = sign5 * q5_abs;
-                    const float q6t = atan2f(sign5 * R_w[7], -sign5 * R_w[6]);
+                    const float q6t = Wrap_PI(pos_c5 ? (q_combo - q4t) : (q4t - q_combo));
                     wrist_cands[w][0] = Wrap_PI(Axis_Sign[3] * q4t);
                     wrist_cands[w][1] = Wrap_PI(Axis_Sign[4] * q5t);
                     wrist_cands[w][2] = Wrap_PI(Axis_Sign[5] * q6t);

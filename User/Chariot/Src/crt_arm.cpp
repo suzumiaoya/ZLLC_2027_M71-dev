@@ -254,7 +254,7 @@ void Class_RoboticArm::Init()
                       -2.618f, 2.618f, 19.2032f / 25.0f, Cali_J4_Timeout_Ms);
     J5_Pitch_2325.Init(&hfdcan1, DM_Motor_ID_0x05, DM_Motor_Control_Method_POSITION_OMEGA, 200.0f, 10.0f, 80.0f,
                        -1.5708f, 1.5708f, 1.0f, Cali_J5_Timeout_Ms);
-    Gripper.Init(1.0f, 0.0f);
+    Gripper.Init(1.0f, 90.0f * DEG_TO_RAD);
     Kinematics.Init();
     Now_TCP_Pose = {};
 
