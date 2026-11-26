@@ -98,8 +98,10 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
         Test_Arm.Init();
         Arm_Board_IMU.Init();
         FS_I6X.Init(FS_I6X_Stick_Mode_2);
+        Teach_Pendant.Init();
         Arm_Stick_DWT_Cnt = 0U;
         Arm_Stick_Active = false;
+        Arm_Teach_Active = false;
 
     #endif
 
@@ -1680,13 +1682,31 @@ constexpr float Arm_Stick_Dead_Zone = 0.08f;
 constexpr float Arm_Stick_Max_Dt_S = 0.05f;
 // 各关节满杆增量角速度（rad/s，不大于默认关节限速 1.0 rad/s；实机反向可直接改符号）
 constexpr float Arm_Stick_Max_Omega[RoboticArm_Joint_NUM] = {
-    0.8f, // J1 Yaw   (SWB 上拨: Left_X)
-    0.8f, // J2 Pitch (SWB 上拨: Left_Y)
-    0.8f, // J3 Pitch (SWB 上拨: Right_Y)
-    1.0f, // J4 Roll  (SWB 上拨: Right_X)
-    1.0f, // J5 Pitch (SWB 下拨: Left_Y)
-    1.0f, // J6 Roll  (SWB 下拨: Left_X)
+    0.8f, // J1 Yaw   (摇杆模式 SWC 上/中: Left_X)
+    0.8f, // J2 Pitch (摇杆模式 SWC 上/中: Left_Y)
+    0.8f, // J3 Pitch (摇杆模式 SWC 上/中: Right_Y)
+    1.0f, // J4 Roll  (摇杆模式 SWC 上/中: Right_X)
+    1.0f, // J5 Pitch (摇杆模式 SWC 下拨: Left_Y)
+    1.0f, // J6 Roll  (摇杆模式 SWC 下拨: Left_X)
 };
+// 示教器到主臂的关节方向与零偏映射（示教器 J0..J4 对应主臂 J1..J5，J5 增量对应主臂 J6）
+constexpr float Arm_Teach_Joint_Sign[RoboticArm_Joint_NUM] = {
+    1.0f, // J1
+    1.0f, // J2
+    1.0f, // J3
+    1.0f, // J4
+    1.0f, // J5
+    1.0f, // J6 (增量符号)
+};
+constexpr float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {
+    0.0f, // J1
+    0.0f, // J2
+    0.0f, // J3
+    0.0f, // J4
+    0.0f, // J5
+};
+// 限幅 J6 目标超前当前角在 (-pi, pi) 内，避免 Class_Gripper 优弧映射在高速旋转时反向
+constexpr float Arm_Teach_J6_Max_Lead_Rad = 2.8f;
 
 float Apply_Stick_Dead_Zone(float value, float dead_zone)
 {
@@ -1700,13 +1720,26 @@ float Apply_Stick_Dead_Zone(float value, float dead_zone)
 }
 } // namespace
 
+void Class_Chariot::Latch_Arm_Targets_To_Now()
+{
+    for (uint8_t j = 0U; j < RoboticArm_Joint_NUM; ++j)
+    {
+        const Enum_RoboticArm_Joint joint = static_cast<Enum_RoboticArm_Joint>(j);
+        Test_Arm.Set_Target_Joint_Radian(joint, Test_Arm.Get_Now_Joint_Radian(joint));
+    }
+}
+
 void Class_Chariot::Control_RoboticArm()
 {
-    // SWA 下拨使能，其余档位（上拨/中位）均失能
-    if (FS_I6X.Get_SWA() != FS_Switch_Status_DOWN)
+    // 遥控器离线、失控或 SWA 未下拨：失能整臂并清零模式与未消费增量
+    if (FS_I6X.Get_FS_Connection_Status() != FS_Connection_Status_ONLINE ||
+        FS_I6X.Get_FS_Failsafe() ||
+        FS_I6X.Get_SWA() != FS_Switch_Status_DOWN)
     {
         Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
         Arm_Stick_Active = false;
+        Arm_Teach_Active = false;
+        Teach_Pendant.Clear_Pending_J5_Delta();
         return;
     }
 
@@ -1717,12 +1750,78 @@ void Class_Chariot::Control_RoboticArm()
         (FS_I6X.Get_SWD() == FS_Switch_Status_DOWN) ? Gripper_Clamp_Command_OPEN : Gripper_Clamp_Command_CLOSE;
     Test_Arm.Gripper.Set_Gripper_Clamp_Command(clamp_cmd);
 
-    // 初次上电校准未完成前，禁止摇杆控制机械臂
+    // 初次上电校准未完成前，禁止外部控制机械臂
     if (!Test_Arm.Get_RoboticArm_Initialized())
     {
         Arm_Stick_Active = false;
+        Arm_Teach_Active = false;
+        Teach_Pendant.Clear_Pending_J5_Delta();
         return;
     }
+
+    // SWB 下拨：启用串口示教器控制
+    if (FS_I6X.Get_SWB() == FS_Switch_Status_DOWN)
+    {
+        Arm_Stick_Active = false;
+
+        if (Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE ||
+            !Teach_Pendant.Has_Valid_Frame())
+        {
+            if (Arm_Teach_Active)
+            {
+                Latch_Arm_Targets_To_Now();
+                Arm_Teach_Active = false;
+            }
+            Teach_Pendant.Clear_Pending_J5_Delta();
+            return;
+        }
+
+        if (!Arm_Teach_Active)
+        {
+            // 进入示教控制沿：清掉之前积压的 J5 增量并锁存 J6 当前角，J1~J5 直接跟随示教器绝对角
+            Teach_Pendant.Clear_Pending_J5_Delta();
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
+                                             Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
+            Arm_Teach_Active = true;
+        }
+
+        for (uint8_t i = 0U; i < TEACH_PENDANT_ABS_JOINT_COUNT; ++i)
+        {
+            const float target_rad = Arm_Teach_Joint_Sign[i] * Teach_Pendant.Get_Joint_Radian(i) +
+                                     Arm_Teach_Joint_Offset[i];
+            Test_Arm.Set_Target_Joint_Radian(static_cast<Enum_RoboticArm_Joint>(i), target_rad);
+        }
+
+        const float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] * Teach_Pendant.Consume_J5_Delta();
+        const Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
+        if (clamp_status == Gripper_Clamp_Status_OPENED || clamp_status == Gripper_Clamp_Status_GRIPPED)
+        {
+            if (j6_delta != 0.0f)
+            {
+                const float now_j6 = Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6);
+                const float cur_target_j6 = Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J6);
+                float lead_err = Normalize_Angle_Radian_PI_to_PI(cur_target_j6 - now_j6) + j6_delta;
+                Math_Constrain(&lead_err, -Arm_Teach_J6_Max_Lead_Rad, Arm_Teach_J6_Max_Lead_Rad);
+                Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6, now_j6 + lead_err);
+            }
+        }
+        else
+        {
+            // 张合运动期间保持 J6 目标角跟随当前角，防止张合结束后突跳
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
+                                             Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
+        }
+        return;
+    }
+
+    // SWB 非下拨：切换回摇杆控制，退出示教时先锁存当前角做无扰切换
+    if (Arm_Teach_Active)
+    {
+        Latch_Arm_Targets_To_Now();
+        Arm_Teach_Active = false;
+        Arm_Stick_Active = false;
+    }
+    Teach_Pendant.Clear_Pending_J5_Delta();
 
     // 首次进入可控制状态仅刷新计时基准，避免首帧 dt 跳变
     float dt = DWT_GetDeltaT(&Arm_Stick_DWT_Cnt);
@@ -1756,9 +1855,9 @@ void Class_Chariot::Control_RoboticArm()
         Test_Arm.Set_Target_Joint_Radian(joint, next_rad);
     };
 
-    if (FS_I6X.Get_SWB() == FS_Switch_Status_DOWN)
+    if (FS_I6X.Get_SWC() == FS_Switch_Status_DOWN)
     {
-        // SWB 下拨：左摇杆控制后两轴（Left_Y -> J5 Pitch, Left_X -> J6 Roll）
+        // SWC 下拨：左摇杆控制后两轴（Left_Y -> J5 Pitch, Left_X -> J6 Roll）
         step_joint(RoboticArm_Joint_J5, left_y);
 
         const Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
@@ -1774,7 +1873,7 @@ void Class_Chariot::Control_RoboticArm()
     }
     else
     {
-        // SWB 默认上拨：左摇杆控制 J1 Yaw / J2 Pitch，右摇杆控制 J3 Pitch / J4 Roll
+        // SWC 非下拨：左摇杆控制 J1 Yaw / J2 Pitch，右摇杆控制 J3 Pitch / J4 Roll
         step_joint(RoboticArm_Joint_J1, left_x);
         step_joint(RoboticArm_Joint_J2, left_y);
         step_joint(RoboticArm_Joint_J3, right_y);
@@ -1868,6 +1967,7 @@ void Class_Chariot::TIM50ms_Alive_PeriodElapsedCallback()
     // 达妙电机的 50ms 存活检测与使能/失能帧发送已移至 TIM_CAN_Tx_PeriodElapsedCallback() 错峰调度
     Test_Arm.Gripper.DJI_Motor_Clamp.TIM_Alive_PeriodElapsedCallback();
     FS_I6X.TIM1msMod50_Alive_PeriodElapsedCallback();
+    Teach_Pendant.TIM1msMod50_Alive_PeriodElapsedCallback();
 #endif
 }
 
@@ -1887,6 +1987,14 @@ void Class_Chariot::TIM_Alive_Protect_PeriodElapsedCallback()
     {
         Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
         Arm_Stick_Active = false;
+        Arm_Teach_Active = false;
+        Teach_Pendant.Clear_Pending_J5_Delta();
+    }
+    else if (Arm_Teach_Active && Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE)
+    {
+        Latch_Arm_Targets_To_Now();
+        Arm_Teach_Active = false;
+        Teach_Pendant.Clear_Pending_J5_Delta();
     }
 #endif
 }

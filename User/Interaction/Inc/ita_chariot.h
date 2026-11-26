@@ -29,6 +29,7 @@
 #include "buzzer.h"
 #include "crt_arm.h"
 #include "dvc_Fs_i6x.h"
+#include "dvc_teach_pendant.h"
 
 /* Exported macros -----------------------------------------------------------*/
 class Class_Chariot;
@@ -251,6 +252,7 @@ public:
         Class_RoboticArm Test_Arm;
         Class_IMU Arm_Board_IMU;
         Class_Fs_i6x FS_I6X;
+        Class_Teach_Pendant Teach_Pendant;
     #endif
 
     void Init(float __DR16_Dead_Zone = 0);
@@ -449,7 +451,9 @@ protected:
     #elif defined(ROBOTIC_ARM)
         uint32_t Arm_Stick_DWT_Cnt = 0U;
         bool Arm_Stick_Active = false;
+        bool Arm_Teach_Active = false;
 
+        void Latch_Arm_Targets_To_Now();
         void Control_RoboticArm();
     #endif
 

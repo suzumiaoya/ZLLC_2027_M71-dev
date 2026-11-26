@@ -35,6 +35,7 @@ Struct_UART_Manage_Object UART10_Manage_Object = {0};
 Struct_UART5_Rx_Diagnostics UART5_Rx_Diagnostics = {};
 Struct_UART_Recovery_Diagnostics UART1_Recovery_Diagnostics = {};
 Struct_UART_Recovery_Diagnostics UART5_Recovery_Diagnostics = {};
+Struct_UART_Recovery_Diagnostics UART7_Recovery_Diagnostics = {};
 Struct_UART_Recovery_Diagnostics UART10_Recovery_Diagnostics = {};
 static volatile uint8_t UART5_Rx_Aligned = 0;
 
@@ -53,6 +54,7 @@ static Struct_UART_Recovery_Diagnostics *UART_Get_Recovery(UART_HandleTypeDef *h
     if (huart == NULL) { return NULL; }
     if (huart->Instance == USART1) { return &UART1_Recovery_Diagnostics; }
     if (huart->Instance == UART5) { return &UART5_Recovery_Diagnostics; }
+    if (huart->Instance == UART7) { return &UART7_Recovery_Diagnostics; }
     if (huart->Instance == USART10) { return &UART10_Recovery_Diagnostics; }
     return NULL;
 }
@@ -180,6 +182,7 @@ void UART_Error_Service(void)
 {
     UART_Recovery_Service(&UART1_Manage_Object, &UART1_Recovery_Diagnostics, 2);
     UART_Recovery_Service(&UART5_Manage_Object, &UART5_Recovery_Diagnostics, 2);
+    UART_Recovery_Service(&UART7_Manage_Object, &UART7_Recovery_Diagnostics, 2);
     UART_Recovery_Service(&UART10_Manage_Object, &UART10_Recovery_Diagnostics, 1);
 }
 
@@ -259,7 +262,16 @@ void UART_Init(UART_HandleTypeDef *huart, UART_Call_Back Callback_Function, uint
         UART7_Manage_Object.UART_Handler = huart;
         UART7_Manage_Object.Callback_Function = Callback_Function;
         UART7_Manage_Object.Rx_Buffer_Length = Rx_Buffer_Length;
-        HAL_UARTEx_ReceiveToIdle_DMA(huart, UART7_Manage_Object.Rx_Buffer, UART7_Manage_Object.Rx_Buffer_Length);
+        memset(UART7_Manage_Object.Rx_Buffer, 0, sizeof(UART7_Manage_Object.Rx_Buffer));
+        UART7_Recovery_Diagnostics.Rx_Restart_Pending = 0;
+        UART7_Recovery_Diagnostics.Tx_Restart_Pending = 0;
+        if (huart->hdmarx != NULL && huart->hdmarx->Init.Mode != DMA_NORMAL)
+        {
+            huart->hdmarx->Init.Mode = DMA_NORMAL;
+            HAL_DMA_Init(huart->hdmarx);
+        }
+        UART_Rx_Start(&UART7_Manage_Object, &UART7_Recovery_Diagnostics,
+                      UART_Rx_DMA_Length(UART7_Manage_Object.Rx_Buffer_Length, 2));
     }
     else if (huart->Instance == UART8)
     {
@@ -419,8 +431,17 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
     }
     else if (huart->Instance == UART7)
     {
+        if (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_HT)
+        {
+            return;
+        }
+        if (UART7_Recovery_Diagnostics.Rx_Restart_Pending != 0)
+        {
+            return;
+        }
         UART_Rx_EnqueueFromISR(&UART7_Manage_Object, 7, Size, &xHigherPriorityTaskWoken);
-        HAL_UARTEx_ReceiveToIdle_DMA(huart, UART7_Manage_Object.Rx_Buffer, UART_Rx_DMA_Length(UART7_Manage_Object.Rx_Buffer_Length, 2));
+        UART_Rx_Start(&UART7_Manage_Object, &UART7_Recovery_Diagnostics,
+                      UART_Rx_DMA_Length(UART7_Manage_Object.Rx_Buffer_Length, 2));
     }
     else if (huart->Instance == UART8)
     {

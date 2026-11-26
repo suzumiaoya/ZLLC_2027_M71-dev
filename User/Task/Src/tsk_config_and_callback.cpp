@@ -357,6 +357,15 @@ void FS_I6X_UART5_Callback(uint8_t *buffer, uint16_t length)
     if (!chariot.FS_I6X.FS_UART_RxCpltCallback(buffer, length)) { return; }
     chariot.TIM_Control_Callback();
 }
+
+void Teach_Pendant_UART7_Callback(uint8_t *buffer, uint16_t length)
+{
+    if (!chariot.Teach_Pendant.UART_RxCpltCallback(buffer, length)) { return; }
+    if (chariot.FS_I6X.Get_SWB() == FS_Switch_Status_DOWN)
+    {
+        chariot.TIM_Control_Callback();
+    }
+}
 #endif
 /**
  * @brief SPI5回调函数
@@ -663,6 +672,7 @@ extern "C" void Task_Init()
         SPI_Init(&hspi2,Device_SPI2_Callback);
 
         UART_Init(&huart5, FS_I6X_UART5_Callback, FS_I6X_FRAME_LENGTH);
+        UART_Init(&huart7, Teach_Pendant_UART7_Callback, TEACH_PENDANT_FRAME_LENGTH);
     #endif
 
     // 原 TIM4/TIM5 周期任务由 FreeRTOS 延时调度，不再注册硬件定时器回调

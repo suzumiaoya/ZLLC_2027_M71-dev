@@ -105,6 +105,7 @@ extern float temp_power;
 extern struct Struct_UART5_Rx_Diagnostics UART5_Rx_Diagnostics;
 extern struct Struct_UART_Recovery_Diagnostics UART1_Recovery_Diagnostics;
 extern struct Struct_UART_Recovery_Diagnostics UART5_Recovery_Diagnostics;
+extern struct Struct_UART_Recovery_Diagnostics UART7_Recovery_Diagnostics;
 extern struct Struct_UART_Recovery_Diagnostics UART10_Recovery_Diagnostics;
 
 /* Exported function declarations --------------------------------------------*/
