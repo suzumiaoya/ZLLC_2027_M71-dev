@@ -23,7 +23,7 @@
 
 static constexpr uint32_t Control_Period_Ms = 2U;                         // 交互层每 2ms 调用一次
 
-static constexpr float Default_Normal_Joint_Omega = 1.0f;                 // 正常模式默认关节最大速度，rad/s
+static constexpr float Default_Normal_Joint_Omega = 2.5f;                 // 正常模式默认关节最大速度，rad/s
 static constexpr float Cali_Prepare_J2_Radian = 30.0f * DEG_TO_RAD;       // +30°
 static constexpr float Cali_Prepare_J3_Radian = -30.0f * DEG_TO_RAD;      // -30°
 static constexpr float Cali_Prepare_Omega = 0.5f;                         // 前置移位速度上限，rad/s

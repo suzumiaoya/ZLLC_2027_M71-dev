@@ -550,6 +550,11 @@
               <FileType>1</FileType>
               <FilePath>..\User\Device\Src\buzzer_bsp.c</FilePath>
             </File>
+            <File>
+              <FileName>dvc_teach_pendant.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\User\Device\Src\dvc_teach_pendant.cpp</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
