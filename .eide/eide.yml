@@ -51,6 +51,7 @@ virtualFolder:
         - path: User/Device/Src/dvc_dmimu.cpp
         - path: User/Device/Src/buzzer.c
         - path: User/Device/Src/buzzer_bsp.c
+        - path: User/Device/Src/dvc_teach_pendant.cpp
       folders: []
     - name: Driver
       files:

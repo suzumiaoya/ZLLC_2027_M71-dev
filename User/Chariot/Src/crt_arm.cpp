@@ -250,8 +250,8 @@ void Class_RoboticArm::Init()
     J3_Pitch_4340.Init(&hfdcan1, DM_Motor_ID_0x03, DM_Motor_Control_Method_POSITION_OMEGA, 20.0f, 25.0f, 12.5f,
                        -3.1416f, 0.0f, 1.0f);
     // J4 S2325 驱动器内置 GR 锁死为 19.2032，机械实际减速比为 25，用 Motor_To_Joint_Scale 补齐差值。
-    J4_Roll_2325.Init(&hfdcan1, DM_Motor_ID_0x04, DM_Motor_Control_Method_POSITION_OMEGA, 200.0f, 10.0f, 122.0f,
-                      -2.618f, 2.618f, 19.2032f / 25.0f, Cali_J4_Timeout_Ms);
+    J4_Roll_2325.Init(&hfdcan1, DM_Motor_ID_0x04, DM_Motor_Control_Method_POSITION_OMEGA, 200.0f, 10.0f, 3.14159f,
+                      -2.618f, 2.618f, 1.0f, Cali_J4_Timeout_Ms);
     J5_Pitch_2325.Init(&hfdcan1, DM_Motor_ID_0x05, DM_Motor_Control_Method_POSITION_OMEGA, 200.0f, 10.0f, 80.0f,
                        -1.5708f, 1.5708f, 1.0f, Cali_J5_Timeout_Ms);
     Gripper.Init(1.0f, 90.0f * DEG_TO_RAD);

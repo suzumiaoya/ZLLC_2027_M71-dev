@@ -167,7 +167,7 @@ void Class_Gripper_DJI_Motor::TIM_Control_PeriodElapsedCallback()
 void Class_Gripper::Init()
 {
     // DM3507 沿用现有已验证的 FDCAN1 配置（发送 0x1F6，反馈 0x16，VMAX=50，TMAX=5，PMAX=3.1415）
-    DM_Motor_Rotary.Init(&hfdcan1, DM_Motor_ID_0xA6, DM_Motor_Control_Method_POSITION_OMEGA, 50.0f, 5.0f, 3.1415f);
+    DM_Motor_Rotary.Init(&hfdcan1, DM_Motor_ID_0x06, DM_Motor_Control_Method_POSITION_OMEGA, 50.0f, 5.0f, 3.1415f);
     // M2006 与所有关节共线于 FDCAN1（发送 0x200 槽位 4，反馈 0x204，减速比 36）
     DJI_Motor_Clamp.Init(&hfdcan1, DJI_Motor_ID_0x204, DJI_Motor_Control_Method_TORQUE, 36.0f, Control_Const.Output_Max);
     DJI_Motor_Clamp.Set_Out(0.0f);
