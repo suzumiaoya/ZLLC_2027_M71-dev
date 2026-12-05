@@ -19,6 +19,9 @@
 
 /* Private variables ---------------------------------------------------------*/
 
+// 直接复用 dvc_dmmotor.cpp 中的 0xFB 清错帧，不改动全队共用驱动层
+extern uint8_t DM_Motor_CAN_Message_Clear_Error[8];
+
 static constexpr uint32_t Gripper_Control_Period_Ms = 2U;        // 交互层每 2ms 调用一次
 static constexpr float Gripper_Control_Period_S = 0.002f;        // M2006 速度环离散周期，s
 
@@ -64,6 +67,42 @@ void Class_Gripper_DM_Motor::Data_Process(uint8_t *Rx_Data)
 
 void Class_Gripper_DM_Motor::TIM_Alive_PeriodElapsedCallback()
 {
+    const uint32_t current_flag = Flag;
+    const bool online = (current_flag != Pre_Flag);
+    // 电机在线但存在故障码（既非失能态 0 也非使能态 1）时，在 50ms 存活周期内优先发送 0xFB 清错帧；
+    // 仍同步刷新在线标志，防止清错期间被基类误判掉线而跳过正常保活计数
+    if (online &&
+        (Data.ErrorCode != ERROR_Disabled) &&
+        (Data.ErrorCode != ERROR_Enabled))
+    {
+        DM_Motor_Status = DM_Motor_Status_ENABLE;
+        Pre_Flag = current_flag;
+
+        // 按达妙当前控制模式拼接发送帧 ID（位置速度模式需加 0x100 偏移，即 0x06 -> 0x106）
+        uint16_t tx_id = CAN_ID;
+        switch (DM_Motor_Control_Method)
+        {
+            case DM_Motor_Control_Method_MIT_POSITION:
+            case DM_Motor_Control_Method_MIT_OMEGA:
+            case DM_Motor_Control_Method_MIT_ANGLE:
+            case DM_Motor_Control_Method_MIT_IMU_Angle:
+            case DM_Motor_Control_Method_MIT_OPENLOOP:
+                break;
+            case DM_Motor_Control_Method_POSITION_OMEGA:
+                tx_id += 0x100;
+                break;
+            case DM_Motor_Control_Method_OMEGA:
+                tx_id += 0x200;
+                break;
+            default:
+                return;
+        }
+        // 故障未清除前持续发送 0xFB 清错帧；按 DM-J3507 手册，清除成功后电机回到失能态 (ERR = 0) 而非自动使能
+        // 待故障码清为 0/1 后，下一周期不再进入本分支，恢复走基类常规在线保活/控制流程
+        CAN_Send_Data(CAN_Manage_Object->CAN_Handler, tx_id, DM_Motor_CAN_Message_Clear_Error, 8);
+        return;
+    }
+
     Class_DM_Motor::TIM_Alive_PeriodElapsedCallback();
     if (Get_DM_Motor_Status() != DM_Motor_Status_ENABLE)
     {
@@ -176,7 +215,56 @@ void Class_Gripper::Init()
                                    0.0f, 0.0f, 0.0f, Gripper_Control_Period_S);
 
     Target_Clamp_Current = Control_Const.Clamp_Current_Max;
+    Gripper_Control_Type = Gripper_Control_Type_DISABLE;
+    Last_DM_Error_Code = ERROR_Disabled;
     Clamp_FSM.Init(Gripper_Clamp_Status_NUM, Gripper_Clamp_Status_DISABLED);
+}
+
+void Class_Gripper::Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper_Control_Type)
+{
+    // 关中断短临界区保护：遥控器串口回调与 2ms 周期任务均可能修改控制状态
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (__Gripper_Control_Type == Gripper_Control_Type_DISABLE)
+    {
+        // 整臂失能时允许从任意状态（含 ERROR）退出
+        Gripper_Control_Type = Gripper_Control_Type_DISABLE;
+    }
+    else if ((__Gripper_Control_Type == Gripper_Control_Type_ENABLE) &&
+             (Gripper_Control_Type != Gripper_Control_Type_ERROR))
+    {
+        // 处于 ERROR 自锁时忽略上层周期性 ENABLE 请求，避免未恢复即重新上电
+        Gripper_Control_Type = Gripper_Control_Type_ENABLE;
+    }
+    else if (__Gripper_Control_Type == Gripper_Control_Type_ERROR)
+    {
+        Gripper_Control_Type = Gripper_Control_Type_ERROR;
+    }
+    __set_PRIMASK(primask);
+}
+
+bool Class_Gripper::Try_Recover_From_Error()
+{
+    // 由交互层模式切换（SWB 跳变沿）调用；仅当电机在线且清错完成后退回 DISABLE，
+    // 再由 Class_RoboticArm 下一 2ms 周期在无扰锁存当前角后重新切回 ENABLE
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (Gripper_Control_Type != Gripper_Control_Type_ERROR)
+    {
+        __set_PRIMASK(primask);
+        return false;
+    }
+    const Enum_DM_Motor_ErrorCode dm_err = DM_Motor_Rotary.Get_ErrorCode();
+    if ((Get_DM_Motor_Rotary_Status() != DM_Motor_Status_ENABLE) ||
+        ((dm_err != ERROR_Disabled) && (dm_err != ERROR_Enabled)))
+    {
+        // 若故障尚未消除（如仍处于过温保护阈值内），保持 ERROR 等候下次切换重试
+        __set_PRIMASK(primask);
+        return false;
+    }
+    Gripper_Control_Type = Gripper_Control_Type_DISABLE;
+    __set_PRIMASK(primask);
+    return true;
 }
 
 void Class_Gripper::Set_Target_Clamp_Current(float __Target_Clamp_Current)
@@ -221,6 +309,23 @@ void Class_Gripper::Step_Clamp_FSM(uint32_t period_ms)
 
     const bool dm_online = (DM_Motor_Rotary.Get_DM_Motor_Status() == DM_Motor_Status_ENABLE);
     const bool dji_online = (DJI_Motor_Clamp.Get_DJI_Motor_Status() == DJI_Motor_Status_ENABLE);
+    const Enum_DM_Motor_ErrorCode dm_err = DM_Motor_Rotary.Get_ErrorCode();
+    if (dm_online && (dm_err != ERROR_Disabled) && (dm_err != ERROR_Enabled))
+    {
+        // 记录故障码供调试排查；若当前处于使能态则立即转入 ERROR 并锁存当前角度、目标速度清零
+        Last_DM_Error_Code = dm_err;
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        if (Gripper_Control_Type == Gripper_Control_Type_ENABLE)
+        {
+            Gripper_Control_Type = Gripper_Control_Type_ERROR;
+            Target_Roll_Radian = Gripper_Data.Now_Roll_Radian;
+            Target_DM_Radian = DM_Motor_Rotary.Get_Now_Multi_Turn_Radian();
+            Target_DM_Omega = 0.0f;
+        }
+        __set_PRIMASK(primask);
+    }
+
     if (!dm_online || !dji_online)
     {
         Contact_Confirm_Time_Ms = 0U;
@@ -235,8 +340,16 @@ void Class_Gripper::Step_Clamp_FSM(uint32_t period_ms)
         return;
     }
 
-    if (Gripper_Control_Type == Gripper_Control_Type_DISABLE)
+    if (Gripper_Control_Type != Gripper_Control_Type_ENABLE)
     {
+        if (Gripper_Control_Type == Gripper_Control_Type_ERROR)
+        {
+            // ERROR 期间持续将目标角跟随当前实际角；下方 Clamp_FSM 设为 DISABLED 后，
+            // 既有 Set_Target_Roll() 与交互层均会自动忽略新设定值
+            Target_Roll_Radian = Gripper_Data.Now_Roll_Radian;
+            Target_DM_Radian = DM_Motor_Rotary.Get_Now_Multi_Turn_Radian();
+            Target_DM_Omega = 0.0f;
+        }
         Contact_Confirm_Time_Ms = 0U;
         DJI_Motor_Clamp.Reset_Omega_PID();
         if (clamp_status != Gripper_Clamp_Status_DISABLED)
@@ -377,6 +490,11 @@ void Class_Gripper::Output()
         (clamp_status == Gripper_Clamp_Status_DISABLED) ||
         !dm_online || !dji_online || !DM_Motor_Rotary.Get_Radian_Initialized())
     {
+        if (Gripper_Control_Type == Gripper_Control_Type_ERROR)
+        {
+            // 达妙失能时基类仍每 5ms 发送控制帧以拉取反馈，同步目标角为当前角防止恢复瞬间突跳
+            DM_Motor_Rotary.Set_Target_Angle(Target_DM_Radian);
+        }
         DM_Motor_Rotary.Set_DM_Control_Status(DM_Motor_Control_Status_DISABLE);
         DM_Motor_Rotary.Set_Target_Omega(0.0f);
         DJI_Motor_Clamp.Set_Current_Control(0.0f);

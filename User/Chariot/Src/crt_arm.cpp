@@ -531,8 +531,8 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
 
     if (RoboticArm_Control_Type == RoboticArm_Control_Type_NORMAL)
     {
-        // 夹爪不与 J4/J5 校准阶段联动，切入 NORMAL 即直接使能（无扰锁存当前 Roll 角）
-        if (Gripper.Get_Gripper_Control_Type() == Gripper_Control_Type_DISABLE)
+        // 夹爪处于 DISABLE 或 ERROR 时均将 J6 目标锁存为当前角，避免故障期间累积目标偏差，待恢复后无扰切回 ENABLE
+        if (Gripper.Get_Gripper_Control_Type() != Gripper_Control_Type_ENABLE)
         {
             Target_Joint_Radian[RoboticArm_Joint_J6] = Now_Joint_Radian[RoboticArm_Joint_J6];
         }

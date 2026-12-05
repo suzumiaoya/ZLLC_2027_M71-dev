@@ -115,6 +115,8 @@ enum Enum_Gripper_Control_Type : uint8_t
 {
     Gripper_Control_Type_DISABLE = 0,
     Gripper_Control_Type_ENABLE,
+    // DM3507 上报故障码触发的自锁失能态：禁止常规 ENABLE 覆盖，需通过 Try_Recover_From_Error() 或切 DISABLE 退出
+    Gripper_Control_Type_ERROR,
 };
 
 // 夹爪张合指令枚举
@@ -171,9 +173,14 @@ public:
     inline float Get_Now_Roll_Omega_Radian() const;
     inline float Get_Now_Clamp_Omega_Radian() const;
 
-    inline void Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper_Control_Type);
+    // 处于 ERROR 时忽略常规 ENABLE，需通过 Try_Recover_From_Error() 或整臂 DISABLE 退出
+    void Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper_Control_Type);
+    // 故障自锁恢复接口：仅当 DM3507 在线且错误码已清为 0/1 时退回 DISABLE，交由上层无扰重使能
+    bool Try_Recover_From_Error();
     inline Enum_Gripper_Control_Type Get_Gripper_Control_Type() const;
     inline Enum_Gripper_Clamp_Status Get_Gripper_Clamp_Status();
+    // 最近一次触发 ERROR 时锁存的 DM3507 故障码（供上位机/调试器排查）
+    inline Enum_DM_Motor_ErrorCode Get_Last_DM_Error_Code() const;
 
     inline Enum_DM_Motor_Status Get_DM_Motor_Rotary_Status();
     inline Enum_DJI_Motor_Status Get_DJI_Motor_Clamp_Status();
@@ -189,8 +196,9 @@ private:
     Struct_Gripper_FSM_Const FSM_Const;
     Struct_Gripper_Control_Const Control_Const;
 
-    // 夹爪自身控制状态
-    Enum_Gripper_Control_Type Gripper_Control_Type = Gripper_Control_Type_DISABLE;
+    // 夹爪自身控制状态（volatile 保证遥控器串口回调与 2ms 控制任务间可见性）与最近一次触发 ERROR 的 DM3507 故障码
+    volatile Enum_Gripper_Control_Type Gripper_Control_Type = Gripper_Control_Type_DISABLE;
+    Enum_DM_Motor_ErrorCode Last_DM_Error_Code = ERROR_Disabled;
 
     // Roll 控制变量
     float Target_Roll_Radian = 0.0f;
@@ -271,14 +279,14 @@ inline float Class_Gripper::Get_Now_Clamp_Omega_Radian() const
     return Gripper_Data.Now_Clamp_Omega_Radian;
 }
 
-inline void Class_Gripper::Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper_Control_Type)
-{
-    Gripper_Control_Type = __Gripper_Control_Type;
-}
-
 inline Enum_Gripper_Control_Type Class_Gripper::Get_Gripper_Control_Type() const
 {
     return Gripper_Control_Type;
+}
+
+inline Enum_DM_Motor_ErrorCode Class_Gripper::Get_Last_DM_Error_Code() const
+{
+    return Last_DM_Error_Code;
 }
 
 inline Enum_Gripper_Clamp_Status Class_Gripper::Get_Gripper_Clamp_Status()

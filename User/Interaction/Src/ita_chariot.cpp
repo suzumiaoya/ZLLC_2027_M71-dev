@@ -102,6 +102,9 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
         Arm_Stick_DWT_Cnt = 0U;
         Arm_Stick_Active = false;
         Arm_Teach_Active = false;
+        Arm_SWB_Tracked = false;
+        Arm_Pre_SWB_Down = false;
+        Arm_Gripper_OverTemp_Alarm = false;
 
     #endif
 
@@ -1269,7 +1272,36 @@ void Class_Chariot::TIM_Calculate_PeriodElapsedCallback()
     //传输数据给上位机
     MiniPC.TIM_Write_PeriodElapsedCallback();
 #elif defined(ROBOTIC_ARM)
+    // DM3507 线圈温度迟滞蜂鸣报警阈值（>=75℃ 开启，<=60℃ 关闭；迟滞区间防边界抖动，停响即可切换 SWB 尝试恢复）
+    static constexpr float Gripper_Rotor_Temp_Alarm_On_Celsius = 75.0f;
+    static constexpr float Gripper_Rotor_Temp_Alarm_Off_Celsius = 60.0f;
+
     Test_Arm.TIM_Calculate_PeriodElapsedCallback();
+
+    if (Test_Arm.Gripper.Get_DM_Motor_Rotary_Status() != DM_Motor_Status_ENABLE)
+    {
+        // 电机掉线时不沿用旧温度锁存报警
+        Arm_Gripper_OverTemp_Alarm = false;
+    }
+    else
+    {
+        const float rotor_temp = Test_Arm.Gripper.DM_Motor_Rotary.Get_Now_Rotor_Temperature();
+        if (rotor_temp >= Gripper_Rotor_Temp_Alarm_On_Celsius)
+        {
+            Arm_Gripper_OverTemp_Alarm = true;
+        }
+        else if (rotor_temp <= Gripper_Rotor_Temp_Alarm_Off_Celsius)
+        {
+            Arm_Gripper_OverTemp_Alarm = false;
+        }
+    }
+    if (Arm_Gripper_OverTemp_Alarm)
+    {
+        // 复用共用 buzzer 已有离线提示任务，持续报警直至温度回落 <=60℃（不修改共用 buzzer.c）
+        buzzer_setTask(&buzzer, BUZZER_DEVICE_OFFLINE_PRIORITY);
+    }
+    // 2ms 控制任务周期调用满足 BUZZER_TASK_TICK_DIFFERENCE_TOLERANCE(20ms) 容差要求
+    buzzer_taskScheduler(&buzzer);
 #endif
 }
 
@@ -1707,6 +1739,8 @@ constexpr float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {
 };
 // 限幅 J6 目标超前当前角在 (-pi, pi) 内，避免 Class_Gripper 优弧映射在高速旋转时反向
 constexpr float Arm_Teach_J6_Max_Lead_Rad = 2.8f;
+// 示教器 J5 增量映射到主臂 J6 的缩放系数
+constexpr float Arm_Teach_J6_Delta_Scale = 0.5f;
 
 float Apply_Stick_Dead_Zone(float value, float dead_zone)
 {
@@ -1739,6 +1773,7 @@ void Class_Chariot::Control_RoboticArm()
         Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
         Arm_Stick_Active = false;
         Arm_Teach_Active = false;
+        Arm_SWB_Tracked = false;
         Teach_Pendant.Clear_Pending_J5_Delta();
         return;
     }
@@ -1749,6 +1784,23 @@ void Class_Chariot::Control_RoboticArm()
     const Enum_Gripper_Clamp_Command clamp_cmd =
         (FS_I6X.Get_SWD() == FS_Switch_Status_DOWN) ? Gripper_Clamp_Command_OPEN : Gripper_Clamp_Command_CLOSE;
     Test_Arm.Gripper.Set_Gripper_Clamp_Command(clamp_cmd);
+
+    // 遥控器与示教器模式切换（SWB 跳变沿）：首次仅记录初始档位，此后无论示教器是否在线，
+    // 只要检测到档位切换且夹爪处于 ERROR，就尝试清错恢复；若故障未除则保持 ERROR 等候下次切换
+    const bool swb_down = (FS_I6X.Get_SWB() == FS_Switch_Status_DOWN);
+    if (!Arm_SWB_Tracked)
+    {
+        Arm_SWB_Tracked = true;
+        Arm_Pre_SWB_Down = swb_down;
+    }
+    else if (swb_down != Arm_Pre_SWB_Down)
+    {
+        Arm_Pre_SWB_Down = swb_down;
+        if (Test_Arm.Gripper.Get_Gripper_Control_Type() == Gripper_Control_Type_ERROR)
+        {
+            Test_Arm.Gripper.Try_Recover_From_Error();
+        }
+    }
 
     // 初次上电校准未完成前，禁止外部控制机械臂
     if (!Test_Arm.Get_RoboticArm_Initialized())
@@ -1792,7 +1844,9 @@ void Class_Chariot::Control_RoboticArm()
             Test_Arm.Set_Target_Joint_Radian(static_cast<Enum_RoboticArm_Joint>(i), target_rad);
         }
 
-        const float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] * Teach_Pendant.Consume_J5_Delta();
+        const float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] *
+                               Arm_Teach_J6_Delta_Scale *
+                               Teach_Pendant.Consume_J5_Delta();
         const Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
         if (clamp_status == Gripper_Clamp_Status_OPENED || clamp_status == Gripper_Clamp_Status_GRIPPED)
         {

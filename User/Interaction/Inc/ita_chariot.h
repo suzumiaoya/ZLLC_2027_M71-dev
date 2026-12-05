@@ -452,6 +452,9 @@ protected:
         uint32_t Arm_Stick_DWT_Cnt = 0U;
         bool Arm_Stick_Active = false;
         bool Arm_Teach_Active = false;
+        bool Arm_SWB_Tracked = false;              // 是否已采集一次 SWB 初始档位（防上电首帧误判边沿）
+        bool Arm_Pre_SWB_Down = false;             // 上次记录的 SWB 是否处于下拨状态（用于检测模式切换沿）
+        bool Arm_Gripper_OverTemp_Alarm = false;   // DM3507 线圈过温迟滞报警锁存标志（>=75℃ 置位，<=60℃ 复位）
 
         void Latch_Arm_Targets_To_Now();
         void Control_RoboticArm();
