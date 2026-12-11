@@ -294,7 +294,7 @@ void Gimbal_Device_CAN3_Callback(Struct_CAN_Rx_Buffer *CAN_RxMessage){
 #endif
 
 #ifdef ROBOTIC_ARM
-void RoboticArm_Device_CAN1_Callback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
+void RoboticArm_CAN1_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
 {
     switch (CAN_RxMessage->Header.Identifier)
     {
@@ -342,14 +342,100 @@ void RoboticArm_Device_CAN1_Callback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
     }
 }
 
-void RoboticArm_Device_CAN2_Callback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
+void RoboticArm_CAN2_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
 {
     
 }
 
-void RoboticArm_Device_CAN3_Callback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
+void RoboticArm_CAN3_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
 {
     
+}
+
+void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
+{
+    // 1ms 调度周期：50ms 一轮（mod50），任意 1ms 内 FDCAN1 最多入队 2 帧：
+    // - M2006 (0x200) 在奇数 ms（紧随 2ms 控制解算之后）发送 -> 严格 500Hz（2ms 周期）
+    // - J1~J6 控制帧每 10ms 发送 2 轮 -> 200Hz（平均 5ms 周期）
+    // - J1~J6 存活检测与使能/失能帧在 slot10 = 0/5 错峰执行 -> 20Hz（50ms 周期）
+    static uint8_t mod50 = 0;
+
+    switch (mod50 % 10U)
+    {
+        case 0U:
+            switch (mod50)
+            {
+                case 10U:
+                    chariot.Test_Arm.J2_Pitch_8009P.TIM_Alive_PeriodElapsedCallback();
+                    break;
+                case 20U:
+                    chariot.Test_Arm.J4_Roll_2325.TIM_Alive_PeriodElapsedCallback();
+                    break;
+                case 30U:
+                    chariot.Test_Arm.Gripper.DM_Motor_Rotary.TIM_Alive_PeriodElapsedCallback();
+                    break;
+                default:
+                    break;
+            }
+            break;
+        case 1U:
+            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            chariot.Test_Arm.J1_Yaw_4340.Send_Control_Frame();
+            break;
+        case 2U:
+            chariot.Test_Arm.J2_Pitch_8009P.Send_Control_Frame();
+            chariot.Test_Arm.J3_Pitch_4340.Send_Control_Frame();
+            break;
+        case 3U:
+            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            chariot.Test_Arm.J4_Roll_2325.Send_Control_Frame();
+            break;
+        case 4U:
+            chariot.Test_Arm.J5_Pitch_2325.Send_Control_Frame();
+            chariot.Test_Arm.Gripper.DM_Motor_Rotary.Send_Control_Frame();
+            break;
+        case 5U:
+            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            switch (mod50)
+            {
+                case 5U:
+                    chariot.Test_Arm.J1_Yaw_4340.TIM_Alive_PeriodElapsedCallback();
+                    break;
+                case 15U:
+                    chariot.Test_Arm.J3_Pitch_4340.TIM_Alive_PeriodElapsedCallback();
+                    break;
+                case 25U:
+                    chariot.Test_Arm.J5_Pitch_2325.TIM_Alive_PeriodElapsedCallback();
+                    break;
+                default:
+                    break;
+            }
+            break;
+        case 6U:
+            chariot.Test_Arm.J1_Yaw_4340.Send_Control_Frame();
+            chariot.Test_Arm.J2_Pitch_8009P.Send_Control_Frame();
+            break;
+        case 7U:
+            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            chariot.Test_Arm.J3_Pitch_4340.Send_Control_Frame();
+            break;
+        case 8U:
+            chariot.Test_Arm.J4_Roll_2325.Send_Control_Frame();
+            chariot.Test_Arm.J5_Pitch_2325.Send_Control_Frame();
+            break;
+        case 9U:
+            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            chariot.Test_Arm.Gripper.DM_Motor_Rotary.Send_Control_Frame();
+            break;
+        default:
+            break;
+    }
+
+    mod50++;
+    if (mod50 >= 50U)
+    {
+        mod50 = 0;
+    }
 }
 
 void FS_I6X_UART5_Callback(uint8_t *buffer, uint16_t length)
@@ -542,8 +628,12 @@ void Task1ms_TIM5_Callback()
             mod2 = 0;
         }
 
+#ifdef ROBOTIC_ARM
+        RoboticArm_CAN1_Tx_PeriodElapsedCallback();
+#else
         /* 1/2/5/10/20/50ms CAN 发送分频调度由交互层统一管理。 */
         chariot.TIM_CAN_Tx_PeriodElapsedCallback();
+#endif
     }
 }
 
@@ -665,9 +755,9 @@ extern "C" void Task_Init()
 
     #ifdef ROBOTIC_ARM
         //集中总线can1/can2
-        CAN_Init(&hfdcan1, RoboticArm_Device_CAN1_Callback);
-        CAN_Init(&hfdcan2, RoboticArm_Device_CAN2_Callback);
-        CAN_Init(&hfdcan3, RoboticArm_Device_CAN3_Callback);
+        CAN_Init(&hfdcan1, RoboticArm_CAN1_Rx_CpltCallback);
+        CAN_Init(&hfdcan2, RoboticArm_CAN2_Rx_CpltCallback);
+        CAN_Init(&hfdcan3, RoboticArm_CAN3_Rx_CpltCallback);
 
         SPI_Init(&hspi2,Device_SPI2_Callback);
 
