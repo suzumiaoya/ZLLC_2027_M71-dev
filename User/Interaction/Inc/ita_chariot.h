@@ -308,10 +308,10 @@ public:
         void Contorl_Stretch_Pitch();
 
         void TIM1msMod50_Chassis_Communicate_Alive_PeriodElapsedCallback();
-    #elif defined(ROBOTIC_ARM)
-        void TIM_Control_Callback();
     #endif
 
+    // 由控制任务每 2ms 调用，消费遥控器与示教器输入并更新控制目标。
+    void TIM_Control_PeriodElapsedCallback();
     void TIM_Calculate_PeriodElapsedCallback();
 #if defined(CHASSIS) || defined(GIMBAL)
     // 由控制任务每 1ms 调用，统一调度本形态的 CAN 发送。
@@ -451,8 +451,6 @@ protected:
 
         void Transform_Mouse_Axis();
     #elif defined(ROBOTIC_ARM)
-        uint32_t Arm_Stick_DWT_Cnt = 0U;
-        bool Arm_Stick_Active = false;
         bool Arm_Teach_Active = false;
         bool Arm_SWB_Tracked = false;              // 是否已采集一次 SWB 初始档位（防上电首帧误判边沿）
         bool Arm_Pre_SWB_Down = false;             // 上次记录的 SWB 是否处于下拨状态（用于检测模式切换沿）

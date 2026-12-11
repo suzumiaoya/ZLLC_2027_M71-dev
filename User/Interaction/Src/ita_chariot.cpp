@@ -99,8 +99,6 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
         Arm_Board_IMU.Init();
         FS_I6X.Init(FS_I6X_Stick_Mode_2);
         Teach_Pendant.Init();
-        Arm_Stick_DWT_Cnt = 0U;
-        Arm_Stick_Active = false;
         Arm_Teach_Active = false;
         Arm_SWB_Tracked = false;
         Arm_Pre_SWB_Down = false;
@@ -1628,9 +1626,9 @@ void Class_Chariot::TIM_Control_Callback()
 #elif defined(ROBOTIC_ARM)
 namespace
 {
-// FS-i6X 摇杆死区（归一化范围 [-1, 1]）与积分时间上限
+// 交互控制周期（2ms 固定调度）与 FS-i6X 摇杆死区（归一化范围 [-1, 1]）
+constexpr float Arm_Control_Period_S = 0.002f;
 constexpr float Arm_Stick_Dead_Zone = 0.08f;
-constexpr float Arm_Stick_Max_Dt_S = 0.05f;
 // 各关节满杆增量角速度（rad/s，不大于默认关节限速 1.0 rad/s；实机反向可直接改符号）
 constexpr float Arm_Stick_Max_Omega[RoboticArm_Joint_NUM] = {
     0.8f, // J1 Yaw   (摇杆模式 SWC 上/中: Left_X)
@@ -1690,7 +1688,6 @@ void Class_Chariot::Control_RoboticArm()
         FS_I6X.Get_SWA() != FS_Switch_Status_DOWN)
     {
         Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
-        Arm_Stick_Active = false;
         Arm_Teach_Active = false;
         Arm_SWB_Tracked = false;
         Teach_Pendant.Clear_Pending_J5_Delta();
@@ -1724,7 +1721,6 @@ void Class_Chariot::Control_RoboticArm()
     // 初次上电校准未完成前，禁止外部控制机械臂
     if (!Test_Arm.Get_RoboticArm_Initialized())
     {
-        Arm_Stick_Active = false;
         Arm_Teach_Active = false;
         Teach_Pendant.Clear_Pending_J5_Delta();
         return;
@@ -1733,8 +1729,6 @@ void Class_Chariot::Control_RoboticArm()
     // SWB 下拨：启用串口示教器控制
     if (FS_I6X.Get_SWB() == FS_Switch_Status_DOWN)
     {
-        Arm_Stick_Active = false;
-
         if (Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE ||
             !Teach_Pendant.Has_Valid_Frame())
         {
@@ -1792,25 +1786,8 @@ void Class_Chariot::Control_RoboticArm()
     {
         Latch_Arm_Targets_To_Now();
         Arm_Teach_Active = false;
-        Arm_Stick_Active = false;
     }
     Teach_Pendant.Clear_Pending_J5_Delta();
-
-    // 首次进入可控制状态仅刷新计时基准，避免首帧 dt 跳变
-    float dt = DWT_GetDeltaT(&Arm_Stick_DWT_Cnt);
-    if (!Arm_Stick_Active)
-    {
-        Arm_Stick_Active = true;
-        return;
-    }
-    if (dt <= 0.0f)
-    {
-        return;
-    }
-    if (dt > Arm_Stick_Max_Dt_S)
-    {
-        dt = Arm_Stick_Max_Dt_S;
-    }
 
     const float left_x = Apply_Stick_Dead_Zone(FS_I6X.Get_Left_X(), Arm_Stick_Dead_Zone);
     const float left_y = Apply_Stick_Dead_Zone(FS_I6X.Get_Left_Y(), Arm_Stick_Dead_Zone);
@@ -1824,7 +1801,7 @@ void Class_Chariot::Control_RoboticArm()
             return;
         }
         const float next_rad = Test_Arm.Get_Target_Joint_Radian(joint) +
-                               stick_input * Arm_Stick_Max_Omega[joint] * dt;
+                               stick_input * Arm_Stick_Max_Omega[joint] * Arm_Control_Period_S;
         Test_Arm.Set_Target_Joint_Radian(joint, next_rad);
     };
 
@@ -1853,12 +1830,18 @@ void Class_Chariot::Control_RoboticArm()
         step_joint(RoboticArm_Joint_J4, right_x);
     }
 }
-
-void Class_Chariot::TIM_Control_Callback()
-{
-    Control_RoboticArm();
-}
 #endif
+
+/**
+ * @brief 2ms 交互输入消费回调函数，由控制任务在机构解算前调用
+ *
+ */
+void Class_Chariot::TIM_Control_PeriodElapsedCallback()
+{
+#ifdef ROBOTIC_ARM
+    Control_RoboticArm();
+#endif
+}
 
 /**
  * @brief 50ms 在线判断回调函数，由在线检测任务调用
@@ -1954,20 +1937,6 @@ void Class_Chariot::TIM_Alive_Protect_PeriodElapsedCallback()
         Gimbal_Status == Gimbal_Status_DISABLE)
     {
         Chassis.Set_Chassis_Control_Type(Chassis_Control_Type_DISABLE);
-    }
-#elif defined(ROBOTIC_ARM)
-    if (FS_I6X.Get_FS_Connection_Status() != FS_Connection_Status_ONLINE || FS_I6X.Get_FS_Failsafe())
-    {
-        Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
-        Arm_Stick_Active = false;
-        Arm_Teach_Active = false;
-        Teach_Pendant.Clear_Pending_J5_Delta();
-    }
-    else if (Arm_Teach_Active && Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE)
-    {
-        Latch_Arm_Targets_To_Now();
-        Arm_Teach_Active = false;
-        Teach_Pendant.Clear_Pending_J5_Delta();
     }
 #endif
 }
