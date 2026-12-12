@@ -294,6 +294,8 @@ void Gimbal_Device_CAN3_Callback(Struct_CAN_Rx_Buffer *CAN_RxMessage){
 #endif
 
 #ifdef ROBOTIC_ARM
+
+// 机械臂CAN接收回调转发
 void RoboticArm_CAN1_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
 {
     switch (CAN_RxMessage->Header.Identifier)
@@ -352,6 +354,7 @@ void RoboticArm_CAN3_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
     
 }
 
+// 机械臂CAN发送回调函数，1ms周期调用
 void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
 {
     // 1ms 调度周期：50ms 一轮（mod50），任意 1ms 内 FDCAN1 最多入队 2 帧：
@@ -438,11 +441,13 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
     }
 }
 
+// 富斯I6X遥控器UART5串口回调
 void FS_I6X_UART5_Rx_CpltCallback(uint8_t *buffer, uint16_t length)
 {
     chariot.FS_I6X.FS_UART_RxCpltCallback(buffer, length);
 }
 
+// 离线自定义控制器UART7串口回调
 void Teach_Pendant_UART7_Rx_CpltCallback(uint8_t *buffer, uint16_t length)
 {
     chariot.Teach_Pendant.UART_RxCpltCallback(buffer, length);
@@ -622,7 +627,9 @@ void Task1ms_TIM5_Callback()
         mod2++;
         if (mod2 == 2U)
         {
+            // 控制回调，读取遥控器，键盘，示教器输入，对底盘，云台，发射机构等设置控制目标/行为
             chariot.TIM_Control_PeriodElapsedCallback();
+            // 解算回调，对各个机构根据被设置的控制目标进行解算和输出
             chariot.TIM_Calculate_PeriodElapsedCallback();
             mod2 = 0;
         }
