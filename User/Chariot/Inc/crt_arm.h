@@ -64,7 +64,7 @@ struct Struct_Joint_S2325_Cali {
     // 可调标定参数（可在调试器 Watch 中直接修改标定）
     float Cali_Omega = 2.0f;                                // 校准与回中速度，rad/s
     float Locked_Torque = 2.0f;                             // 堵转扭矩阈值，Nm
-    float Locked_Omega = 0.16f;                             // 堵转角速度阈值，rad/s（VMAX=200 时 1 LSB≈0.0977，静止码值±0.0488，1 LSB 抖动±0.1465）
+    float Locked_Omega = 0.05f;                             // 堵转角速度阈值，rad/s（VMAX=20 时 1 LSB≈0.0098，留约 5 LSB 余量）
     uint16_t Confirm_Count = 25U;                           // 堵转连续判定计数（2ms 周期下 25 次 = 50ms）
     uint16_t Decay_Step = 4U;                               // 不满足堵转条件时每次递减步长
     uint32_t Timeout_Ms = 25000U;                           // 正向找限位超时时间，ms
@@ -80,10 +80,10 @@ struct Struct_Joint_S2325_Cali {
 };
 
 /**
- * @brief Specialized, 机械臂 J4310 系列单电机关节类（关节换算/限位 + 仅打包控制帧）
+ * @brief Specialized, 机械臂通用达妙单电机关节基类（关节换算/限位 + 仅打包控制帧）
  *
  */
-class Class_Joint_DM_J4310 : public Class_DM_Motor
+class Class_Joint_DM_Motor : public Class_DM_Motor
 {
 public:
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
@@ -91,25 +91,25 @@ public:
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale);
     void TIM_Process_PeriodElapsedCallback() override;
 
-    void Set_Joint_Target_Radian(float target_joint_radian);
+    virtual void Set_Joint_Target_Radian(float target_joint_radian);
     void Set_Joint_Target_Omega(float max_joint_omega);
 
-    float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
+    virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
     float Get_Joint_Omega() { return Motor_To_Joint_Scale * Get_Now_Omega(); }
     float Get_Joint_Min_Radian() const { return Joint_Min_Radian; }
     float Get_Joint_Max_Radian() const { return Joint_Max_Radian; }
 
-private:
+protected:
     float Joint_Min_Radian = 0.0f;
     float Joint_Max_Radian = 0.0f;
     float Motor_To_Joint_Scale = 1.0f;
 };
 
 /**
- * @brief Specialized, 机械臂 S2325 系列单电机增量关节类（关节换算/限位 + 单轴校准 FSM + 仅打包控制帧）
+ * @brief Specialized, 机械臂 S2325 系列单电机增量关节类（在通用关节基类上增加单轴校准 FSM 与零偏换算）
  *
  */
-class Class_Joint_DM_S2325 : public Class_DM_Motor
+class Class_Joint_DM_S2325 : public Class_Joint_DM_Motor
 {
 public:
     // 单轴校准状态机与标定观测数据（公开便于 Watch 调试）
@@ -119,7 +119,6 @@ public:
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
               float __Omega_Max, float __Torque_Max, float __Angle_Max,
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale, uint32_t cali_timeout_ms);
-    void TIM_Process_PeriodElapsedCallback() override;
 
     // 供外部调用的校准入口与掉线监测
     void Update_Disconnect_Check();
@@ -127,23 +126,14 @@ public:
     void Reset_Calibration();
     void Step_Calibration(uint32_t period_ms);
 
-    void Set_Joint_Target_Radian(float target_joint_radian);
-    void Set_Joint_Target_Omega(float max_joint_omega);
+    void Set_Joint_Target_Radian(float target_joint_radian) override;
+    float Get_Joint_Radian() override;
 
-    float Get_Joint_Radian();
-    float Get_Joint_Omega() { return Motor_To_Joint_Scale * Get_Now_Omega(); }
-    float Get_Joint_Min_Radian() const { return Joint_Min_Radian; }
-    float Get_Joint_Max_Radian() const { return Joint_Max_Radian; }
     Enum_Joint_S2325_Cali_Status Get_Calibration_Status()
     {
         return static_cast<Enum_Joint_S2325_Cali_Status>(Cali_FSM.Get_Now_Status_Serial());
     }
     bool Is_Calibrated() { return Get_Calibration_Status() == Joint_S2325_Cali_Status_DONE; }
-
-private:
-    float Joint_Min_Radian = 0.0f;
-    float Joint_Max_Radian = 0.0f;
-    float Motor_To_Joint_Scale = 1.0f;
 };
 
 
@@ -175,9 +165,9 @@ class Class_RoboticArm
 {
 public:
     // 成员关节电机与末端夹爪
-    Class_Joint_DM_J4310 J1_Yaw_4340;
-    Class_Joint_DM_J4310 J2_Pitch_8009P;
-    Class_Joint_DM_J4310 J3_Pitch_4340;
+    Class_Joint_DM_Motor J1_Yaw_4340;
+    Class_Joint_DM_Motor J2_Pitch_8009P;
+    Class_Joint_DM_Motor J3_Pitch_4340;
     Class_Joint_DM_S2325 J4_Roll_2325;
     Class_Joint_DM_S2325 J5_Pitch_2325;
     Class_Joint_Gripper Gripper;
@@ -204,11 +194,23 @@ public:
     }
 
 private:
+    static constexpr uint8_t DM_Joint_Count = RoboticArm_Joint_J6;
+
     void Update_Feedback();
     void Disable_Controlled_Joints();
+    void Hold_Cali_Prepare_Pose();
     void Update_Calibration_FSM();
     void Run_Normal_Control();
     void Output();
+
+    // 五个独立达妙关节的基类指针表，用于统一循环遍历（J1~J5）
+    Class_Joint_DM_Motor *DM_Joints[DM_Joint_Count] = {
+        &J1_Yaw_4340,
+        &J2_Pitch_8009P,
+        &J3_Pitch_4340,
+        &J4_Roll_2325,
+        &J5_Pitch_2325,
+    };
 
     // 机械臂控制类型
     Enum_RoboticArm_Control_Type RoboticArm_Control_Type = RoboticArm_Control_Type_DISABLE;
@@ -217,8 +219,8 @@ private:
     // 校准前置阶段锁存的 J1 角度（不覆写外部 Target_Joint_Radian）
     float Cali_Prepare_J1_Radian = 0.0f;
 
-    // 机械臂外部目标角度和角速度（仅 NORMAL 模式使用）
-    float Target_Joint_Radian[RoboticArm_Joint_NUM] = {0};
+    // 机械臂外部目标角度和角速度（J1~J5 目标角由本类维护，J6 目标角直通 Gripper）
+    float Target_Joint_Radian[DM_Joint_Count] = {0};
     float Target_Joint_Omega[RoboticArm_Joint_NUM] = {0};
     // 机械臂各关节当前实际角度和角速度
     float Now_Joint_Radian[RoboticArm_Joint_NUM] = {0};
