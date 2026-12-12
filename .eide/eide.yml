@@ -80,6 +80,7 @@ virtualFolder:
         - path: User/Algorithm/Src/alg_new_power_limit.cpp
         - path: User/Algorithm/Src/alg_urdf_kinematics.cpp
         - path: User/Algorithm/Src/alg_urdf_dynamics.cpp
+        - path: User/Algorithm/Src/alg_scurve_slope.cpp
         - path: User/Algorithm/Src/alg_traj_planner.cpp
       folders: []
     - name: Application

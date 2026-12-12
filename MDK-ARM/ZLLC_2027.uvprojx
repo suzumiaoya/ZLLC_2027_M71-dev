@@ -676,6 +676,11 @@
               <FilePath>..\User\Algorithm\Src\alg_urdf_dynamics.cpp</FilePath>
             </File>
             <File>
+              <FileName>alg_scurve_slope.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\User\Algorithm\Src\alg_scurve_slope.cpp</FilePath>
+            </File>
+            <File>
               <FileName>alg_traj_planner.cpp</FileName>
               <FileType>8</FileType>
               <FilePath>..\User\Algorithm\Src\alg_traj_planner.cpp</FilePath>
