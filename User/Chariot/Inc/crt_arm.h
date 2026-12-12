@@ -2,6 +2,7 @@
 #define CRT_ARM_H
 
 #include "alg_fsm.h"
+#include "alg_traj_planner.h"
 #include "crt_arm_kinematics.h"
 #include "crt_gripper.h"
 #include "dvc_dmmotor.h"
@@ -62,47 +63,70 @@ enum Enum_RoboticArm_Cali_Status : uint8_t {
  */
 struct Struct_Joint_S2325_Cali {
     // 可调标定参数（可在调试器 Watch 中直接修改标定）
-    float Cali_Omega = 2.0f;                                // 校准与回中速度，rad/s
-    float Locked_Torque = 2.0f;                             // 堵转扭矩阈值，Nm
+    float Cali_Kp = 4.5f;                                   // MIT 寻限位刚度，Nm/rad
+    float Cali_Kd = 1.5f;                                   // MIT 寻限位阻尼，Nm·s/rad
+    float Lead_Radian = 0.32f;                              // 虚拟超前角（关节侧正方向），rad
+    float Locked_Torque = 1.05f;                            // 堵转扭矩阈值，Nm
     float Locked_Omega = 0.05f;                             // 堵转角速度阈值，rad/s（VMAX=20 时 1 LSB≈0.0098，留约 5 LSB 余量）
-    uint16_t Confirm_Count = 25U;                           // 堵转连续判定计数（2ms 周期下 25 次 = 50ms）
+    uint32_t Startup_Blank_Ms = 100U;                       // 启动消隐时间，避免初始激励误判堵转，ms
+    uint16_t Confirm_Count = 30U;                           // 堵转连续判定计数（2ms 周期下 30 次 = 60ms）
     uint16_t Decay_Step = 4U;                               // 不满足堵转条件时每次递减步长
     uint32_t Timeout_Ms = 25000U;                           // 正向找限位超时时间，ms
     float Return_Zero_Tolerance_Radian = 2.0f * DEG_TO_RAD; // 回中到位阈值，rad
-    float Search_Extra_Radian = 0.25f;                       // 搜索目标超出满行程余量，rad
 
     // 运行态与调试观测字段
     float Zero_Offset = 0.0f;                               // 电机输出轴侧零点偏置：Joint_Rad = Scale * (Motor_Angle - Zero_Offset)
-    float Search_Target_Angle = 0.0f;                       // 校准搜索目标角（输出轴侧），rad
     uint16_t Locked_Cnt = 0;                                // 堵转防抖计数器
     float Now_Torque = 0.0f;                                // 实时反馈扭矩（输出轴侧），Nm
-    float Peak_Torque = 0.0f;                               // 本轮校准期间最大绝对扭矩（输出轴侧），Nm
+    float Peak_Torque = 0.0f;                               // 本轮校准期间最大正向扭矩（输出轴侧），Nm
 };
 
 /**
- * @brief Specialized, 机械臂通用达妙单电机关节基类（关节换算/限位 + 仅打包控制帧）
+ * @brief Specialized, 机械臂通用达妙单电机关节基类（关节换算/限位 + 内置 MIT 增益与轨迹规划器）
  *
  */
 class Class_Joint_DM_Motor : public Class_DM_Motor
 {
 public:
+    // 单轴在线位置规划器（公开便于 Watch 调试与更新最大速度）
+    Class_Pos_Planner Planner;
+
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
               float __Omega_Max, float __Torque_Max, float __Angle_Max,
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale);
+    void Init_MIT(float kp_run, float kd_run, float kd_drag = 0.0f);
+    void Init_Planner(float v_max, float a_max, float j_max, float kp_pos);
     void TIM_Process_PeriodElapsedCallback() override;
 
     virtual void Set_Joint_Target_Radian(float target_joint_radian);
-    void Set_Joint_Target_Omega(float max_joint_omega);
+    void Set_Joint_Target_Velocity(float target_joint_omega);
+    void Set_Joint_Target_Torque(float target_joint_torque);
+    void Set_Kp_Run(float kp_run) { Kp_Run = kp_run; }
+    void Set_Kd_Run(float kd_run) { Kd_Run = kd_run; }
+    void Set_Kd_Drag(float kd_drag) { Kd_Drag = kd_drag; }
+
+    void Reset_Planner_To_Now();
+    void Disable_Output();
+    void Run_Position_Control(float target_joint_rad, float dt_s, float gravity_torque = 0.0f);
+    void Run_Drag_Control(float gravity_torque);
 
     virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
     float Get_Joint_Omega() { return Motor_To_Joint_Scale * Get_Now_Omega(); }
     float Get_Joint_Min_Radian() const { return Joint_Min_Radian; }
     float Get_Joint_Max_Radian() const { return Joint_Max_Radian; }
+    float Get_Kp_Run() const { return Kp_Run; }
+    float Get_Kd_Run() const { return Kd_Run; }
+    float Get_Kd_Drag() const { return Kd_Drag; }
+    float Get_Default_V_Max() const { return Default_V_Max; }
 
 protected:
     float Joint_Min_Radian = 0.0f;
     float Joint_Max_Radian = 0.0f;
     float Motor_To_Joint_Scale = 1.0f;
+    float Kp_Run = 0.0f;
+    float Kd_Run = 0.0f;
+    float Kd_Drag = 0.0f;
+    float Default_V_Max = 0.0f;
 };
 
 /**
@@ -124,7 +148,7 @@ public:
     void Update_Disconnect_Check();
     void Start_Calibration();
     void Reset_Calibration();
-    void Step_Calibration(uint32_t period_ms);
+    void Step_Calibration(uint32_t period_ms, float gravity_torque = 0.0f);
 
     void Set_Joint_Target_Radian(float target_joint_radian) override;
     float Get_Joint_Radian() override;
