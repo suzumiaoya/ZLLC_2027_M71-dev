@@ -1285,8 +1285,11 @@ void Class_Chariot::TIM_Calculate_PeriodElapsedCallback()
     //传输数据给上位机
     MiniPC.TIM_Write_PeriodElapsedCallback();
 #elif defined(ROBOTIC_ARM)
+
+    // 机械臂解算回调
     Test_Arm.TIM_Calculate_PeriodElapsedCallback();
 
+    // 检测夹爪温度，设置蜂鸣器
     if (Test_Arm.Gripper.Is_Over_Temp())
     {
         buzzer_setTask(&buzzer, BUZZER_DEVICE_OFFLINE_PRIORITY);

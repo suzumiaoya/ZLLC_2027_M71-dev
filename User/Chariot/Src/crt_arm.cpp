@@ -396,6 +396,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
             break;
         }
 
+        // 准备状态：将J2-Pitch J3-Pitch各自抬起30°，为J4/J5的校准预留空间
         case RoboticArm_Cali_Status_PREPARE_J2_J3:
         {
             // 前置移位期间：J4/J5 保持失能；J1 锁当前角，J2/J3 以 0.5 rad/s 移动到 ±30°。
@@ -416,6 +417,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
             break;
         }
 
+        // 校准进行阶段，此阶段调用J4/J5独立的校准状态机进行校准，互不干扰
         case RoboticArm_Cali_Status_CALIBRATING:
         {
             Hold_Cali_Prepare_Pose();
@@ -438,7 +440,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
 
             if (J4_Roll_2325.Is_Calibrated() && J5_Pitch_2325.Is_Calibrated())
             {
-                // 无扰交接至 NORMAL：前三轴保持当前角，后两轴保持 0.0f。
+                // 跳转 NORMAL 控制模式：前三轴保持当前角，后两轴保持校准后的 0.0f。
                 Target_Joint_Radian[RoboticArm_Joint_J1] = Now_Joint_Radian[RoboticArm_Joint_J1];
                 Target_Joint_Radian[RoboticArm_Joint_J2] = Now_Joint_Radian[RoboticArm_Joint_J2];
                 Target_Joint_Radian[RoboticArm_Joint_J3] = Now_Joint_Radian[RoboticArm_Joint_J3];
@@ -450,6 +452,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
             break;
         }
 
+        // 失败状态，全臂失能
         case RoboticArm_Cali_Status_FAILED:
         {
             Disable_Controlled_Joints();
@@ -462,6 +465,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
     }
 }
 
+// 正常控制模式，为每个关节设置目标的位置和速度
 void Class_RoboticArm::Run_Normal_Control()
 {
     for (uint8_t j = 0; j < DM_Joint_Count; ++j)
@@ -495,27 +499,35 @@ void Class_RoboticArm::Output()
 
 void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
 {
+    // 更新各个关节的状态，包括角度，校准轴的离线与校准状态以及整臂正运动学解算
     Update_Feedback();
 
+    // 根据臂的工作模式对关节电机进行对应的控制和输出
+
+    // 正常控制模式，增量式电机校准完成后进入此控制模式，接收每个关节的位置与速度指令进行跟随
     if (RoboticArm_Control_Type == RoboticArm_Control_Type_NORMAL)
     {
         // J6 目标由 Gripper 自身维护与锁存，此处仅同步使能指令
         Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
 
+        // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入正常控制
         if (Calibration_FSM.Get_Now_Status_Serial() == RoboticArm_Cali_Status_DONE)
         {
+            // 正常控制状态
             Run_Normal_Control();
         }
         else
         {
+            // 校准状态机
             Update_Calibration_FSM();
         }
     }
+    // 失能模式
     else
     {
         Disable_Controlled_Joints();
         Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_DISABLE);
-        // 校准未完成时切回 DISABLE，不保留半成品状态，下次完整重校；已完成校准的则保留状态。
+        // 校准未完成时切回 DISABLE，不保留校准未完成状态，下次重新校准；已完成校准的则保留状态。
         if (Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_DONE &&
             Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_WAIT_START)
         {
@@ -525,6 +537,7 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
         }
     }
 
+    // 输出到各个关节的控制指令上
     Output();
 }
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/
