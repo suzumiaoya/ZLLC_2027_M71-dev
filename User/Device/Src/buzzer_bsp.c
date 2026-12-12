@@ -22,8 +22,8 @@ BUZZER_BSP_RETURN_T buzzzerBsp_getTick(buzzer_ctx_t *ctx, uint32_t* tick_ptr)
 
 BUZZER_BSP_RETURN_T buzzerBsp_checkTickTolerance(uint32_t target, uint32_t measure, uint32_t tolerance)
 {
-	int32_t difference = target-measure;
-	if ( (difference<tolerance))
+	uint32_t difference = (target >= measure) ? (target - measure) : (measure - target);
+	if (difference < tolerance)
 		return BUZZER_BSP_OK;
 	return BUZZER_BSP_ERROR;
 }
