@@ -1641,7 +1641,7 @@ void Class_Chariot::Control_RoboticArm()
         return;
     }
 
-    Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_NORMAL);
+    Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_POSITION);
 
     // SWD 控制夹爪张合：上拨闭合，下拨张开
     Enum_Gripper_Clamp_Command clamp_cmd =

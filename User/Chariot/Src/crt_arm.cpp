@@ -46,16 +46,15 @@ void Class_Joint_DM_Motor::Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CA
     Motor_To_Joint_Scale = motor_to_joint_scale;
 }
 
-void Class_Joint_DM_Motor::Init_MIT(float kp_run, float kd_run, float kd_drag)
+void Class_Joint_DM_Motor::Init_MIT(float kp_pos, float kd_pos, float kd_freedrive)
 {
-    Kp_Run = kp_run;
-    Kd_Run = kd_run;
-    Kd_Drag = kd_drag;
+    Kp_Pos = kp_pos;
+    Kd_Pos = kd_pos;
+    Kd_Freedrive = kd_freedrive;
 }
 
 void Class_Joint_DM_Motor::Init_Planner(float v_max, float a_max, float j_max, float kp_pos)
 {
-    Default_V_Max = v_max;
     Planner.Init(v_max, a_max, j_max, kp_pos, Joint_Min_Radian, Joint_Max_Radian, true);
 }
 
@@ -70,7 +69,7 @@ void Class_Joint_DM_Motor::Set_Joint_Target_Radian(float target_joint_radian)
     Set_Target_Angle(target_joint_radian / Motor_To_Joint_Scale);
 }
 
-void Class_Joint_DM_Motor::Set_Joint_Target_Velocity(float target_joint_omega)
+void Class_Joint_DM_Motor::Set_Joint_Target_Omega(float target_joint_omega)
 {
     Set_Target_Omega(target_joint_omega / Motor_To_Joint_Scale);
 }
@@ -80,12 +79,12 @@ void Class_Joint_DM_Motor::Set_Joint_Target_Torque(float target_joint_torque)
     Set_Target_Torque(target_joint_torque * Motor_To_Joint_Scale);
 }
 
-void Class_Joint_DM_Motor::Reset_Planner_To_Now()
+void Class_Joint_DM_Motor::Reset_Planner()
 {
     Planner.Reset(Get_Joint_Radian(), 0.0f, 0.0f);
 }
 
-void Class_Joint_DM_Motor::Disable_Output()
+void Class_Joint_DM_Motor::Disable()
 {
     Set_DM_Control_Status(DM_Motor_Control_Status_DISABLE);
     Set_MIT_K_P(0.0f);
@@ -95,26 +94,26 @@ void Class_Joint_DM_Motor::Disable_Output()
     Set_Target_Torque(0.0f);
 }
 
-void Class_Joint_DM_Motor::Run_Position_Control(float target_joint_rad, float dt_s, float gravity_torque)
+void Class_Joint_DM_Motor::Control_Position(float target_joint_rad, float dt_s, float ff_torque)
 {
     Planner.Step(target_joint_rad, dt_s);
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(Planner.Get_Position());
-    Set_Joint_Target_Velocity(Planner.Get_Velocity());
-    Set_Joint_Target_Torque(gravity_torque);
-    Set_MIT_K_P(Kp_Run);
-    Set_MIT_K_D(Kd_Run);
+    Set_Joint_Target_Omega(Planner.Get_Velocity());
+    Set_Joint_Target_Torque(ff_torque);
+    Set_MIT_K_P(Kp_Pos);
+    Set_MIT_K_D(Kd_Pos);
 }
 
-void Class_Joint_DM_Motor::Run_Drag_Control(float gravity_torque)
+void Class_Joint_DM_Motor::Control_Freedrive(float ff_torque)
 {
-    Reset_Planner_To_Now();
+    Reset_Planner();
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(Get_Joint_Radian());
-    Set_Joint_Target_Velocity(0.0f);
-    Set_Joint_Target_Torque(gravity_torque);
+    Set_Joint_Target_Omega(0.0f);
+    Set_Joint_Target_Torque(ff_torque);
     Set_MIT_K_P(0.0f);
-    Set_MIT_K_D(Kd_Drag);
+    Set_MIT_K_D(Kd_Freedrive);
 }
 
 void Class_Joint_DM_S2325::Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
@@ -150,7 +149,7 @@ void Class_Joint_DM_S2325::Start_Calibration()
 
 void Class_Joint_DM_S2325::Reset_Calibration()
 {
-    Disable_Output();
+    Disable();
     Cali.Zero_Offset = 0.0f;
     Cali.Locked_Cnt = 0;
     Cali.Peak_Torque = 0.0f;
@@ -174,7 +173,7 @@ float Class_Joint_DM_S2325::Get_Joint_Radian()
     return Motor_To_Joint_Scale * (Get_Now_Angle() - (has_offset ? Cali.Zero_Offset : 0.0f));
 }
 
-void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float gravity_torque)
+void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
 {
     const uint8_t status = Cali_FSM.Get_Now_Status_Serial();
     Cali_FSM.Status[status].Time += period_ms;
@@ -186,7 +185,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float gravity_to
             if (Cali_FSM.Status[status].Time >= Cali.Timeout_Ms)
             {
                 Cali.Locked_Cnt = 0;
-                Disable_Output();
+                Disable();
                 Cali_FSM.Set_Status(Joint_S2325_Cali_Status_TIMEOUT);
                 break;
             }
@@ -220,8 +219,8 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float gravity_to
                     Cali.Locked_Cnt = 0;
                     Cali.Zero_Offset = Get_Now_Angle() - Joint_Max_Radian / Motor_To_Joint_Scale;
                     Cali_FSM.Set_Status(Joint_S2325_Cali_Status_RETURN_ZERO);
-                    Reset_Planner_To_Now();
-                    Run_Position_Control(0.0f, static_cast<float>(period_ms) * 0.001f, gravity_torque);
+                    Reset_Planner();
+                    Control_Position(0.0f, static_cast<float>(period_ms) * 0.001f, ff_torque);
                 }
             }
             else
@@ -233,7 +232,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float gravity_to
 
         case Joint_S2325_Cali_Status_RETURN_ZERO:
         {
-            Run_Position_Control(0.0f, static_cast<float>(period_ms) * 0.001f, gravity_torque);
+            Control_Position(0.0f, static_cast<float>(period_ms) * 0.001f, ff_torque);
 
             if (Get_ErrorCode() == ERROR_Enabled &&
                 fabsf(Get_Joint_Radian()) <= Cali.Return_Zero_Tolerance_Radian &&
@@ -246,7 +245,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float gravity_to
 
         case Joint_S2325_Cali_Status_DONE:
         {
-            Run_Position_Control(0.0f, static_cast<float>(period_ms) * 0.001f, gravity_torque);
+            Control_Position(0.0f, static_cast<float>(period_ms) * 0.001f, ff_torque);
             break;
         }
 
@@ -254,7 +253,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float gravity_to
         case Joint_S2325_Cali_Status_TIMEOUT:
         default:
         {
-            Disable_Output();
+            Disable();
             break;
         }
     }
@@ -329,7 +328,7 @@ void Class_RoboticArm::Init()
 
     for (uint8_t joint = 0; joint < DM_Joint_Count; ++joint)
     {
-        Target_Joint_Omega[joint] = DM_Joints[joint]->Get_Default_V_Max();
+        Target_Joint_Omega[joint] = DM_Joints[joint]->Planner.Get_V_Max();
     }
     Target_Joint_Omega[RoboticArm_Joint_J6] = Default_Gripper_Joint_Omega;
 
@@ -428,8 +427,8 @@ void Class_RoboticArm::Disable_Controlled_Joints()
 {
     for (uint8_t j = 0; j < DM_Joint_Count; ++j)
     {
-        DM_Joints[j]->Disable_Output();
-        DM_Joints[j]->Reset_Planner_To_Now();
+        DM_Joints[j]->Disable();
+        DM_Joints[j]->Reset_Planner();
     }
 }
 
@@ -439,7 +438,7 @@ void Class_RoboticArm::Hold_Cali_Prepare_Pose()
     for (uint8_t j = 0; j < 3U; ++j)
     {
         DM_Joints[j]->Planner.Set_V_Max(Cali_Prepare_Omega);
-        DM_Joints[j]->Run_Position_Control(prepare_radian[j], Control_Period_S, 0.0f);
+        DM_Joints[j]->Control_Position(prepare_radian[j], Control_Period_S, 0.0f);
     }
 }
 
@@ -470,7 +469,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
             Cali_Prepare_J1_Radian = Now_Joint_Radian[RoboticArm_Joint_J1];
             for (uint8_t j = 0; j < 3U; ++j)
             {
-                DM_Joints[j]->Reset_Planner_To_Now();
+                DM_Joints[j]->Reset_Planner();
                 DM_Joints[j]->Planner.Set_V_Max(Cali_Prepare_Omega);
             }
             Calibration_FSM.Set_Status(RoboticArm_Cali_Status_PREPARE_J2_J3);
@@ -482,8 +481,8 @@ void Class_RoboticArm::Update_Calibration_FSM()
         {
             // 前置移位期间：J4/J5 保持失能；J1 锁当前角，J2/J3 以 0.5 rad/s 移动到 ±30°。
             Hold_Cali_Prepare_Pose();
-            J4_Roll_2325.Disable_Output();
-            J5_Pitch_2325.Disable_Output();
+            J4_Roll_2325.Disable();
+            J5_Pitch_2325.Disable();
 
             const bool j2_ready = (J2_Pitch_8009P.Get_ErrorCode() == ERROR_Enabled) &&
                                   (fabsf(Now_Joint_Radian[RoboticArm_Joint_J2] - Cali_Prepare_J2_Radian) <= Cali_Prepare_Tolerance_Radian);
@@ -521,7 +520,7 @@ void Class_RoboticArm::Update_Calibration_FSM()
 
             if (J4_Roll_2325.Is_Calibrated() && J5_Pitch_2325.Is_Calibrated())
             {
-                // 跳转 NORMAL 控制模式：恢复各轴正常速度上限；前三轴保持当前角，后两轴保持校准后的 0.0f。
+                // 跳转 POSITION 控制模式：恢复各轴正常速度上限；前三轴保持当前角，后两轴保持校准后的 0.0f。
                 for (uint8_t j = 0; j < DM_Joint_Count; ++j)
                 {
                     DM_Joints[j]->Planner.Set_V_Max(Target_Joint_Omega[j]);
@@ -550,15 +549,15 @@ void Class_RoboticArm::Update_Calibration_FSM()
     }
 }
 
-// 正常控制模式，为每个关节设置目标的位置和速度
-void Class_RoboticArm::Run_Normal_Control()
+// 位置控制模式，各关节通过内置轨迹规划器跟踪目标角
+void Class_RoboticArm::Control_Position()
 {
     for (uint8_t j = 0; j < DM_Joint_Count; ++j)
     {
         if ((j == RoboticArm_Joint_J4 && !J4_Roll_2325.Is_Calibrated()) ||
             (j == RoboticArm_Joint_J5 && !J5_Pitch_2325.Is_Calibrated()))
         {
-            DM_Joints[j]->Disable_Output();
+            DM_Joints[j]->Disable();
             continue;
         }
 
@@ -566,9 +565,9 @@ void Class_RoboticArm::Run_Normal_Control()
         if (joint->Get_DM_Motor_Control_Status() == DM_Motor_Control_Status_DISABLE)
         {
             Target_Joint_Radian[j] = Now_Joint_Radian[j];
-            joint->Reset_Planner_To_Now();
+            joint->Reset_Planner();
         }
-        joint->Run_Position_Control(Target_Joint_Radian[j], Control_Period_S, 0.0f);
+        joint->Control_Position(Target_Joint_Radian[j], Control_Period_S, 0.0f);
     }
 }
 
@@ -588,17 +587,16 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
 
     // 根据臂的工作模式对关节电机进行对应的控制和输出
 
-    // 正常控制模式，增量式电机校准完成后进入此控制模式，接收每个关节的位置与速度指令进行跟随
-    if (RoboticArm_Control_Type == RoboticArm_Control_Type_NORMAL)
+    // 位置控制模式，增量式电机校准完成后接收各关节目标角，经规划器进行 MIT 位置跟踪
+    if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION)
     {
         // J6 目标由 Gripper 自身维护与锁存，此处仅同步使能指令
         Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
 
-        // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入正常控制
+        // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入位置控制
         if (Calibration_FSM.Get_Now_Status_Serial() == RoboticArm_Cali_Status_DONE)
         {
-            // 正常控制状态
-            Run_Normal_Control();
+            Control_Position();
         }
         else
         {

@@ -13,8 +13,8 @@
  */
 enum Enum_RoboticArm_Control_Type : uint8_t {
     RoboticArm_Control_Type_DISABLE = 0, // 失能模式，所有电机均不使能
-    RoboticArm_Control_Type_STANDING_BY, // 待机模式，预留给后续重力补偿
-    RoboticArm_Control_Type_NORMAL,      // 正常模式，所有电机使能并进行位置控制
+    RoboticArm_Control_Type_FREEDRIVE,   // 自由拖动模式，零刚度阻尼与重力补偿悬停
+    RoboticArm_Control_Type_POSITION,    // 位置控制模式，轨迹规划 + MIT 位置跟踪 + 前馈力矩
 };
 
 /**
@@ -94,39 +94,38 @@ public:
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
               float __Omega_Max, float __Torque_Max, float __Angle_Max,
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale);
-    void Init_MIT(float kp_run, float kd_run, float kd_drag = 0.0f);
+    void Init_MIT(float kp_pos, float kd_pos, float kd_freedrive = 0.0f);
     void Init_Planner(float v_max, float a_max, float j_max, float kp_pos);
     void TIM_Process_PeriodElapsedCallback() override;
 
     virtual void Set_Joint_Target_Radian(float target_joint_radian);
-    void Set_Joint_Target_Velocity(float target_joint_omega);
+    void Set_Joint_Target_Omega(float target_joint_omega);
     void Set_Joint_Target_Torque(float target_joint_torque);
-    void Set_Kp_Run(float kp_run) { Kp_Run = kp_run; }
-    void Set_Kd_Run(float kd_run) { Kd_Run = kd_run; }
-    void Set_Kd_Drag(float kd_drag) { Kd_Drag = kd_drag; }
+    void Set_Kp_Pos(float kp_pos) { Kp_Pos = kp_pos; }
+    void Set_Kd_Pos(float kd_pos) { Kd_Pos = kd_pos; }
+    void Set_Kd_Freedrive(float kd_freedrive) { Kd_Freedrive = kd_freedrive; }
 
-    void Reset_Planner_To_Now();
-    void Disable_Output();
-    void Run_Position_Control(float target_joint_rad, float dt_s, float gravity_torque = 0.0f);
-    void Run_Drag_Control(float gravity_torque);
+    // 以下为轻量包装函数，用于收拢单轴规划、MIT 参数设置与清零失能操作，避免上层控制函数过于冗长、提高可读性
+    void Reset_Planner();
+    void Disable();
+    void Control_Position(float target_joint_rad, float dt_s, float ff_torque = 0.0f);
+    void Control_Freedrive(float ff_torque = 0.0f);
 
     virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
     float Get_Joint_Omega() { return Motor_To_Joint_Scale * Get_Now_Omega(); }
     float Get_Joint_Min_Radian() const { return Joint_Min_Radian; }
     float Get_Joint_Max_Radian() const { return Joint_Max_Radian; }
-    float Get_Kp_Run() const { return Kp_Run; }
-    float Get_Kd_Run() const { return Kd_Run; }
-    float Get_Kd_Drag() const { return Kd_Drag; }
-    float Get_Default_V_Max() const { return Default_V_Max; }
+    float Get_Kp_Pos() const { return Kp_Pos; }
+    float Get_Kd_Pos() const { return Kd_Pos; }
+    float Get_Kd_Freedrive() const { return Kd_Freedrive; }
 
 protected:
     float Joint_Min_Radian = 0.0f;
     float Joint_Max_Radian = 0.0f;
     float Motor_To_Joint_Scale = 1.0f;
-    float Kp_Run = 0.0f;
-    float Kd_Run = 0.0f;
-    float Kd_Drag = 0.0f;
-    float Default_V_Max = 0.0f;
+    float Kp_Pos = 0.0f;
+    float Kd_Pos = 0.0f;
+    float Kd_Freedrive = 0.0f;
 };
 
 /**
@@ -148,7 +147,7 @@ public:
     void Update_Disconnect_Check();
     void Start_Calibration();
     void Reset_Calibration();
-    void Step_Calibration(uint32_t period_ms, float gravity_torque = 0.0f);
+    void Step_Calibration(uint32_t period_ms, float ff_torque = 0.0f);
 
     void Set_Joint_Target_Radian(float target_joint_radian) override;
     float Get_Joint_Radian() override;
@@ -224,7 +223,7 @@ private:
     void Disable_Controlled_Joints();
     void Hold_Cali_Prepare_Pose();
     void Update_Calibration_FSM();
-    void Run_Normal_Control();
+    void Control_Position();
     void Output();
 
     // 五个独立达妙关节的基类指针表，用于统一循环遍历（J1~J5）

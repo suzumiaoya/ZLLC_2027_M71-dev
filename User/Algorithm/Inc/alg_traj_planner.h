@@ -68,6 +68,7 @@ public:
     float Get_Position() const { return Q_Ref; }
     float Get_Velocity() const { return Vel_Slope.Get_Value(); }
     float Get_Acceleration() const { return Vel_Slope.Get_Rate(); }
+    float Get_V_Max() const { return Vel_Slope.Get_Val_Max(); }
     float Get_Q_Min() const { return Q_Min; }
     float Get_Q_Max() const { return Q_Max; }
     bool Get_Pos_Limit_Enabled() const { return Pos_Limit_Enabled; }
