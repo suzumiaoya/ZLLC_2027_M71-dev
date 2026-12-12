@@ -455,10 +455,6 @@ protected:
 
         void Transform_Mouse_Axis();
     #elif defined(ROBOTIC_ARM)
-        // 机械臂交互控制周期（2ms 固定调度）
-        float Arm_Control_Period = 0.002f;
-        // 摇杆满杆时各关节增量角速度（rad/s；反向可直接改符号）
-        float Arm_Rocker_Max_Omega[RoboticArm_Joint_NUM] = {0.8f, 0.8f, 0.8f, 1.0f, 1.0f, 1.0f};
         // 示教器到主臂的关节方向与零偏映射（示教器 J0~J4 -> 主臂 J1~J5，J5 增量 -> 主臂 J6）
         float Arm_Teach_Joint_Sign[RoboticArm_Joint_NUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
         float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
@@ -466,8 +462,9 @@ protected:
         float Arm_Teach_J6_Delta_Scale = 0.5f;
 
         bool Arm_Teach_Active = false;
-        // 上一次记录的 SWB 档位（两档开关，MIDDLE 表示尚未采样初值）
-        Enum_FS_Switch_Status Pre_SWB = FS_Switch_Status_MIDDLE;
+        // 上一次记录的 SWC 档位及采样标志（三档开关本身含 MIDDLE，故单独记录初始化标志）
+        Enum_FS_Switch_Status Pre_SWC = FS_Switch_Status_UP;
+        bool Pre_SWC_Initialized = false;
 
         void Sync_Arm_Target_To_Now();
         void Control_RoboticArm();

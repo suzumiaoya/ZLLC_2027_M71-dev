@@ -101,7 +101,8 @@ void Class_Chariot::Init(float __Rocker_Dead_Zone)
         FS_I6X.Init(FS_I6X_Stick_Mode_2);
         Teach_Pendant.Init();
         Arm_Teach_Active = false;
-        Pre_SWB = FS_Switch_Status_MIDDLE;
+        Pre_SWC = FS_Switch_Status_UP;
+        Pre_SWC_Initialized = false;
 
     #endif
 
@@ -1629,133 +1630,120 @@ void Class_Chariot::Sync_Arm_Target_To_Now()
 
 void Class_Chariot::Control_RoboticArm()
 {
-    // 遥控器离线、失控或 SWA 未下拨：失能整臂并复位状态
+    // 遥控器离线或失控：复位负载标志、失能整臂并清零交互追踪状态
     if (FS_I6X.Get_FS_Connection_Status() != FS_Connection_Status_ONLINE ||
-        FS_I6X.Get_FS_Failsafe() ||
-        FS_I6X.Get_SWA() != FS_Switch_Status_DOWN)
+        FS_I6X.Get_FS_Failsafe())
     {
+        Test_Arm.Set_TCP_Payload_Enabled(false);
         Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
         Arm_Teach_Active = false;
-        Pre_SWB = FS_Switch_Status_MIDDLE;
+        Pre_SWC_Initialized = false;
         Teach_Pendant.Clear_Pending_J5_Delta();
         return;
     }
 
-    Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_POSITION);
+    // SWB 控制末端 TCP 负载补偿开关：上拨空载，下拨带载（调试阶段支持手动提前切换，不再兼职清错）
+    Test_Arm.Set_TCP_Payload_Enabled(FS_I6X.Get_SWB() == FS_Switch_Status_DOWN);
+
+    // SWA 未下拨：失能整臂并复位状态
+    if (FS_I6X.Get_SWA() != FS_Switch_Status_DOWN)
+    {
+        Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
+        Arm_Teach_Active = false;
+        Pre_SWC_Initialized = false;
+        Teach_Pendant.Clear_Pending_J5_Delta();
+        return;
+    }
 
     // SWD 控制夹爪张合：上拨闭合，下拨张开
     Enum_Gripper_Clamp_Command clamp_cmd =
         (FS_I6X.Get_SWD() == FS_Switch_Status_DOWN) ? Gripper_Clamp_Command_OPEN : Gripper_Clamp_Command_CLOSE;
     Test_Arm.Gripper.Set_Gripper_Clamp_Command(clamp_cmd);
 
-    // SWB 切换沿：夹爪处于 ERROR 时尝试清错恢复
-    Enum_FS_Switch_Status now_swb = FS_I6X.Get_SWB();
-    if (Pre_SWB != FS_Switch_Status_MIDDLE && now_swb != Pre_SWB)
+    // SWC 切换沿：夹爪处于 ERROR 时尝试清错恢复
+    Enum_FS_Switch_Status now_swc = FS_I6X.Get_SWC();
+    if (Pre_SWC_Initialized && now_swc != Pre_SWC)
     {
         if (Test_Arm.Gripper.Get_Gripper_Control_Type() == Gripper_Control_Type_ERROR)
         {
             Test_Arm.Gripper.Try_Recover_From_Error();
         }
     }
-    Pre_SWB = now_swb;
+    Pre_SWC = now_swc;
+    Pre_SWC_Initialized = true;
 
-    // 首次校准未完成前不接收外部目标
-    if (!Test_Arm.Get_RoboticArm_Initialized())
+    // SWC 三档分流：UP=自由拖动，MIDDLE=位置模式+示教器跟随，DOWN=位置模式原地悬停
+    switch (now_swc)
     {
-        Arm_Teach_Active = false;
-        Teach_Pendant.Clear_Pending_J5_Delta();
-        return;
-    }
-
-    // SWB 下拨：示教器控制
-    if (now_swb == FS_Switch_Status_DOWN)
-    {
-        if (Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE ||
-            !Teach_Pendant.Has_Valid_Frame())
+        case FS_Switch_Status_UP:
         {
+            Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_FREEDRIVE);
+            Arm_Teach_Active = false;
+            Teach_Pendant.Clear_Pending_J5_Delta();
+            break;
+        }
+
+        case FS_Switch_Status_MIDDLE:
+        {
+            Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_POSITION);
+
+            // 首次校准未完成前不接收示教器外部目标
+            if (!Test_Arm.Get_RoboticArm_Initialized())
+            {
+                Arm_Teach_Active = false;
+                Teach_Pendant.Clear_Pending_J5_Delta();
+                break;
+            }
+
+            if (Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE ||
+                !Teach_Pendant.Has_Valid_Frame())
+            {
+                if (Arm_Teach_Active)
+                {
+                    Sync_Arm_Target_To_Now();
+                    Arm_Teach_Active = false;
+                }
+                Teach_Pendant.Clear_Pending_J5_Delta();
+                break;
+            }
+
+            if (!Arm_Teach_Active)
+            {
+                Teach_Pendant.Clear_Pending_J5_Delta();
+                Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
+                                                 Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
+                Arm_Teach_Active = true;
+            }
+
+            for (uint8_t i = 0; i < TEACH_PENDANT_ABS_JOINT_COUNT; ++i)
+            {
+                float target_rad = Arm_Teach_Joint_Sign[i] * Teach_Pendant.Get_Joint_Radian(i) +
+                                   Arm_Teach_Joint_Offset[i];
+                Test_Arm.Set_Target_Joint_Radian(static_cast<Enum_RoboticArm_Joint>(i), target_rad);
+            }
+
+            float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] *
+                             Arm_Teach_J6_Delta_Scale *
+                             Teach_Pendant.Consume_J5_Delta();
+            if (j6_delta != 0.0f)
+            {
+                Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J6, j6_delta);
+            }
+            break;
+        }
+
+        case FS_Switch_Status_DOWN:
+        default:
+        {
+            // 不接入摇杆控制：切出示教时锁存当前角，维持 POSITION 原地悬停
+            Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_POSITION);
             if (Arm_Teach_Active)
             {
                 Sync_Arm_Target_To_Now();
                 Arm_Teach_Active = false;
             }
             Teach_Pendant.Clear_Pending_J5_Delta();
-            return;
-        }
-
-        if (!Arm_Teach_Active)
-        {
-            Teach_Pendant.Clear_Pending_J5_Delta();
-            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
-                                             Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
-            Arm_Teach_Active = true;
-        }
-
-        for (uint8_t i = 0; i < TEACH_PENDANT_ABS_JOINT_COUNT; ++i)
-        {
-            float target_rad = Arm_Teach_Joint_Sign[i] * Teach_Pendant.Get_Joint_Radian(i) +
-                               Arm_Teach_Joint_Offset[i];
-            Test_Arm.Set_Target_Joint_Radian(static_cast<Enum_RoboticArm_Joint>(i), target_rad);
-        }
-
-        float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] *
-                         Arm_Teach_J6_Delta_Scale *
-                         Teach_Pendant.Consume_J5_Delta();
-        if (j6_delta != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J6, j6_delta);
-        }
-        return;
-    }
-
-    // SWB 非下拨：摇杆控制，退出示教时先同步当前角做无扰切换
-    if (Arm_Teach_Active)
-    {
-        Sync_Arm_Target_To_Now();
-        Arm_Teach_Active = false;
-    }
-    Teach_Pendant.Clear_Pending_J5_Delta();
-
-    float left_x  = Rocker_Dead_Zone_Map(FS_I6X.Get_Left_X());
-    float left_y  = Rocker_Dead_Zone_Map(FS_I6X.Get_Left_Y());
-    float right_x = Rocker_Dead_Zone_Map(FS_I6X.Get_Right_X());
-    float right_y = Rocker_Dead_Zone_Map(FS_I6X.Get_Right_Y());
-
-    if (FS_I6X.Get_SWC() == FS_Switch_Status_DOWN)
-    {
-        // SWC 下拨：左摇杆控制 J5 Pitch / J6 Roll
-        if (left_y != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J5,
-                left_y * Arm_Rocker_Max_Omega[RoboticArm_Joint_J5] * Arm_Control_Period);
-        }
-        if (left_x != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J6,
-                left_x * Arm_Rocker_Max_Omega[RoboticArm_Joint_J6] * Arm_Control_Period);
-        }
-    }
-    else
-    {
-        // SWC 非下拨：左摇杆控制 J1/J2，右摇杆控制 J3/J4
-        if (left_x != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J1,
-                left_x * Arm_Rocker_Max_Omega[RoboticArm_Joint_J1] * Arm_Control_Period);
-        }
-        if (left_y != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J2,
-                left_y * Arm_Rocker_Max_Omega[RoboticArm_Joint_J2] * Arm_Control_Period);
-        }
-        if (right_y != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J3,
-                right_y * Arm_Rocker_Max_Omega[RoboticArm_Joint_J3] * Arm_Control_Period);
-        }
-        if (right_x != 0.0f)
-        {
-            Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J4,
-                right_x * Arm_Rocker_Max_Omega[RoboticArm_Joint_J4] * Arm_Control_Period);
+            break;
         }
     }
 }
