@@ -3,6 +3,7 @@
 
 #include "alg_fsm.h"
 #include "alg_traj_planner.h"
+#include "alg_urdf_dynamics.h"
 #include "crt_arm_kinematics.h"
 #include "crt_gripper.h"
 #include "dvc_dmmotor.h"
@@ -126,6 +127,7 @@ protected:
     float Kp_Pos = 0.0f;
     float Kd_Pos = 0.0f;
     float Kd_Freedrive = 0.0f;
+    float Gravity_Comp_Gain = 1.0f;
 };
 
 /**
@@ -195,14 +197,17 @@ public:
     Class_Joint_DM_S2325 J5_Pitch_2325;
     Class_Joint_Gripper Gripper;
 
-    // 整臂校准协调状态机与运动学解算器（公开便于 Watch 调试与外部调用）
+    // 整臂校准协调状态机、运动学与逆动力学解算器（公开便于 Watch 调试与外部调用）
     Class_FSM Calibration_FSM;
     Class_RoboticArm_Kinematics Kinematics;
+    Class_URDF_Dynamics Dynamics;
 
     void Init();
     void TIM_Calculate_PeriodElapsedCallback();
 
     void Set_RoboticArm_Control_Type(Enum_RoboticArm_Control_Type __RoboticArm_Control_Type);
+    void Set_TCP_Payload_Enabled(bool enabled);
+    bool Get_TCP_Payload_Enabled() const { return TCP_Payload_Enabled; }
     void Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, float __Target_Radian);
     void Set_Target_Joint_Radian_Delta(Enum_RoboticArm_Joint joint, float __Delta_Radian);
     void Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float __Target_Omega);
@@ -220,10 +225,12 @@ private:
     static constexpr uint8_t DM_Joint_Count = RoboticArm_Joint_J6;
 
     void Update_Feedback();
+    void Update_Gravity_Torque();
     void Disable_Controlled_Joints();
     void Hold_Cali_Prepare_Pose();
     void Update_Calibration_FSM();
     void Control_Position();
+    void Control_Freedrive();
     void Output();
 
     // 五个独立达妙关节的基类指针表，用于统一循环遍历（J1~J5）
@@ -239,6 +246,10 @@ private:
     Enum_RoboticArm_Control_Type RoboticArm_Control_Type = RoboticArm_Control_Type_DISABLE;
     // 机械臂整体初始化状态（J4/J5 均校准完成后置 true）
     bool RoboticArm_Initialized = false;
+    // 末端 TCP 负载开关、0.25s 平滑混合系数与实时重力补偿前馈力矩（Nm）
+    bool TCP_Payload_Enabled = false;
+    float Payload_Alpha = 0.0f;
+    float Gravity_Torque[DM_Joint_Count] = {0};
     // 校准前置阶段锁存的 J1 角度（不覆写外部 Target_Joint_Radian）
     float Cali_Prepare_J1_Radian = 0.0f;
 

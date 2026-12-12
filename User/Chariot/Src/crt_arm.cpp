@@ -25,6 +25,8 @@ static constexpr uint32_t Control_Period_Ms = 2U;                         // 交
 static constexpr float Control_Period_S = 0.002f;                         // 2ms 控制周期，s
 
 static constexpr float Default_Gripper_Joint_Omega = 2.5f;                // 正常模式 J6 夹爪默认最大速度，rad/s
+static constexpr float Payload_Ramp_Time_S = 0.25f;                       // TCP 负载切换线性渐变时长，s
+static constexpr uint8_t Empty_Gripper_End_Joint_Idx = RoboticArm_Joint_J6; // 空载重力解算截止关节下标（含 J6，不含 TCP_Link）
 static constexpr float Cali_Prepare_J2_Radian = 30.0f * DEG_TO_RAD;       // +30°
 static constexpr float Cali_Prepare_J3_Radian = -30.0f * DEG_TO_RAD;      // -30°
 static constexpr float Cali_Prepare_Omega = 0.5f;                         // 前置移位速度上限，rad/s
@@ -100,7 +102,7 @@ void Class_Joint_DM_Motor::Control_Position(float target_joint_rad, float dt_s, 
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(Planner.Get_Position());
     Set_Joint_Target_Omega(Planner.Get_Velocity());
-    Set_Joint_Target_Torque(ff_torque);
+    Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain);
     Set_MIT_K_P(Kp_Pos);
     Set_MIT_K_D(Kd_Pos);
 }
@@ -111,7 +113,7 @@ void Class_Joint_DM_Motor::Control_Freedrive(float ff_torque)
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(Get_Joint_Radian());
     Set_Joint_Target_Omega(0.0f);
-    Set_Joint_Target_Torque(ff_torque);
+    Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain);
     Set_MIT_K_P(0.0f);
     Set_MIT_K_D(Kd_Freedrive);
 }
@@ -324,15 +326,19 @@ void Class_RoboticArm::Init()
 
     Gripper.Init(1.0f, 90.0f * DEG_TO_RAD);
     Kinematics.Init();
+    Dynamics.Init(&RoboticArm_URDF_Model);
     Now_TCP_Pose = {};
 
     for (uint8_t joint = 0; joint < DM_Joint_Count; ++joint)
     {
         Target_Joint_Omega[joint] = DM_Joints[joint]->Planner.Get_V_Max();
+        Gravity_Torque[joint] = 0.0f;
     }
     Target_Joint_Omega[RoboticArm_Joint_J6] = Default_Gripper_Joint_Omega;
 
     RoboticArm_Initialized = false;
+    TCP_Payload_Enabled = false;
+    Payload_Alpha = 0.0f;
     Cali_Prepare_J1_Radian = 0.0f;
     Calibration_FSM.Init(RoboticArm_Cali_Status_NUM, RoboticArm_Cali_Status_WAIT_START);
 }
@@ -340,6 +346,11 @@ void Class_RoboticArm::Init()
 void Class_RoboticArm::Set_RoboticArm_Control_Type(Enum_RoboticArm_Control_Type __RoboticArm_Control_Type)
 {
     RoboticArm_Control_Type = __RoboticArm_Control_Type;
+}
+
+void Class_RoboticArm::Set_TCP_Payload_Enabled(bool enabled)
+{
+    TCP_Payload_Enabled = enabled;
 }
 
 void Class_RoboticArm::Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, float __Target_Radian)
@@ -423,6 +434,72 @@ void Class_RoboticArm::Update_Feedback()
     Kinematics.Fkine(Now_Joint_Radian, &Now_TCP_Pose);
 }
 
+void Class_RoboticArm::Update_Gravity_Torque()
+{
+    const float alpha_step = Control_Period_S / Payload_Ramp_Time_S;
+    if (TCP_Payload_Enabled)
+    {
+        Payload_Alpha += alpha_step;
+    }
+    else
+    {
+        Payload_Alpha -= alpha_step;
+    }
+    Math_Constrain(&Payload_Alpha, 0.0f, 1.0f);
+
+    float q_rnea[RoboticArm_Joint_NUM] = {};
+    for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+    {
+        q_rnea[j] = Now_Joint_Radian[j];
+    }
+    if (!J4_Roll_2325.Is_Calibrated())
+    {
+        q_rnea[RoboticArm_Joint_J4] = 0.0f;
+    }
+    if (!J5_Pitch_2325.Is_Calibrated())
+    {
+        q_rnea[RoboticArm_Joint_J5] = 0.0f;
+    }
+    q_rnea[RoboticArm_Joint_J6] = Now_Joint_Radian[RoboticArm_Joint_J6];
+
+    float tau_empty[RoboticArm_URDF_DOF] = {};
+    float tau_full[RoboticArm_URDF_DOF] = {};
+    if (Payload_Alpha <= 0.0f)
+    {
+        if (!Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_empty, Empty_Gripper_End_Joint_Idx))
+        {
+            return;
+        }
+        for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+        {
+            Gravity_Torque[j] = tau_empty[j];
+        }
+    }
+    else if (Payload_Alpha >= 1.0f)
+    {
+        if (!Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_full, URDF_JOINT_END))
+        {
+            return;
+        }
+        for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+        {
+            Gravity_Torque[j] = tau_full[j];
+        }
+    }
+    else
+    {
+        if (!Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_empty, Empty_Gripper_End_Joint_Idx) ||
+            !Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_full, URDF_JOINT_END))
+        {
+            return;
+        }
+        for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+        {
+            Gravity_Torque[j] = tau_empty[j] + Payload_Alpha * (tau_full[j] - tau_empty[j]);
+        }
+    }
+}
+
 void Class_RoboticArm::Disable_Controlled_Joints()
 {
     for (uint8_t j = 0; j < DM_Joint_Count; ++j)
@@ -438,7 +515,7 @@ void Class_RoboticArm::Hold_Cali_Prepare_Pose()
     for (uint8_t j = 0; j < 3U; ++j)
     {
         DM_Joints[j]->Planner.Set_V_Max(Cali_Prepare_Omega);
-        DM_Joints[j]->Control_Position(prepare_radian[j], Control_Period_S, 0.0f);
+        DM_Joints[j]->Control_Position(prepare_radian[j], Control_Period_S, Gravity_Torque[j]);
     }
 }
 
@@ -502,8 +579,8 @@ void Class_RoboticArm::Update_Calibration_FSM()
         {
             Hold_Cali_Prepare_Pose();
 
-            J4_Roll_2325.Step_Calibration(Control_Period_Ms);
-            J5_Pitch_2325.Step_Calibration(Control_Period_Ms);
+            J4_Roll_2325.Step_Calibration(Control_Period_Ms, Gravity_Torque[RoboticArm_Joint_J4]);
+            J5_Pitch_2325.Step_Calibration(Control_Period_Ms, Gravity_Torque[RoboticArm_Joint_J5]);
 
             const Enum_Joint_S2325_Cali_Status j4_status = J4_Roll_2325.Get_Calibration_Status();
             const Enum_Joint_S2325_Cali_Status j5_status = J5_Pitch_2325.Get_Calibration_Status();
@@ -567,7 +644,25 @@ void Class_RoboticArm::Control_Position()
             Target_Joint_Radian[j] = Now_Joint_Radian[j];
             joint->Reset_Planner();
         }
-        joint->Control_Position(Target_Joint_Radian[j], Control_Period_S, 0.0f);
+        joint->Control_Position(Target_Joint_Radian[j], Control_Period_S, Gravity_Torque[j]);
+    }
+}
+
+// 自由拖动模式，关断位置刚度并通过轻量阻尼与 RNEA 重力前馈维持悬停
+void Class_RoboticArm::Control_Freedrive()
+{
+    for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+    {
+        if ((j == RoboticArm_Joint_J4 && !J4_Roll_2325.Is_Calibrated()) ||
+            (j == RoboticArm_Joint_J5 && !J5_Pitch_2325.Is_Calibrated()))
+        {
+            DM_Joints[j]->Disable();
+            continue;
+        }
+
+        // 实时锁存当前关节角，保证切回 POSITION 模式时无扰接管
+        Target_Joint_Radian[j] = Now_Joint_Radian[j];
+        DM_Joints[j]->Control_Freedrive(Gravity_Torque[j]);
     }
 }
 
@@ -582,26 +677,31 @@ void Class_RoboticArm::Output()
 
 void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
 {
-    // 更新各个关节的状态，包括角度，校准轴的离线与校准状态以及整臂正运动学解算
+    // 更新各个关节的状态（角度、校准状态、正运动学）及 RNEA 重力补偿前馈
     Update_Feedback();
+    Update_Gravity_Torque();
 
     // 根据臂的工作模式对关节电机进行对应的控制和输出
 
-    // 位置控制模式，增量式电机校准完成后接收各关节目标角，经规划器进行 MIT 位置跟踪
-    if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION)
+    // 使能态（位置控制 / 自由拖动）：均先完成整臂校准，再按对应模式输出控制指令
+    if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION ||
+        RoboticArm_Control_Type == RoboticArm_Control_Type_FREEDRIVE)
     {
         // J6 目标由 Gripper 自身维护与锁存，此处仅同步使能指令
         Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
 
-        // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入位置控制
-        if (Calibration_FSM.Get_Now_Status_Serial() == RoboticArm_Cali_Status_DONE)
+        // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入当前目标控制律
+        if (Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_DONE)
+        {
+            Update_Calibration_FSM();
+        }
+        else if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION)
         {
             Control_Position();
         }
         else
         {
-            // 校准状态机
-            Update_Calibration_FSM();
+            Control_Freedrive();
         }
     }
     // 失能模式
