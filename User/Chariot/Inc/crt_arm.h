@@ -156,6 +156,8 @@ class Class_Joint_Gripper : public Class_Gripper
 public:
     void Init(float roll_sign = 1.0f, float zero_offset_rad = 0.0f);
     void Set_Joint_Target_Radian(float target_joint_radian, float max_joint_omega = 5.0f);
+    void Set_Joint_Target_Radian_Delta(float delta_joint_radian, float max_joint_omega = 5.0f);
+    float Get_Joint_Target_Radian() const;
     float Get_Joint_Radian() const;
     float Get_Joint_Omega() const;
 
@@ -189,6 +191,7 @@ public:
 
     void Set_RoboticArm_Control_Type(Enum_RoboticArm_Control_Type __RoboticArm_Control_Type);
     void Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, float __Target_Radian);
+    void Set_Target_Joint_Radian_Delta(Enum_RoboticArm_Joint joint, float __Delta_Radian);
     void Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float __Target_Omega);
     float Get_Target_Joint_Radian(Enum_RoboticArm_Joint joint) const;
     float Get_Now_Joint_Radian(Enum_RoboticArm_Joint joint) const;

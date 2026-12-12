@@ -462,14 +462,12 @@ protected:
         // 示教器到主臂的关节方向与零偏映射（示教器 J0~J4 -> 主臂 J1~J5，J5 增量 -> 主臂 J6）
         float Arm_Teach_Joint_Sign[RoboticArm_Joint_NUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
         float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-        // 示教器 J5 增量映射到主臂 J6 的缩放系数，以及 J6 目标超前当前角的上限（rad）
+        // 示教器 J5 增量映射到主臂 J6 的缩放系数
         float Arm_Teach_J6_Delta_Scale = 0.5f;
-        float Arm_Teach_J6_Max_Lead_Rad = 2.8f;
 
         bool Arm_Teach_Active = false;
         // 上一次记录的 SWB 档位（两档开关，MIDDLE 表示尚未采样初值）
         Enum_FS_Switch_Status Pre_SWB = FS_Switch_Status_MIDDLE;
-        bool Arm_Gripper_OverTemp_Alarm = false;
 
         void Sync_Arm_Target_To_Now();
         void Control_RoboticArm();

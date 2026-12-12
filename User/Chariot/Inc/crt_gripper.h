@@ -54,6 +54,11 @@ struct Struct_Gripper_Control_Const
     float Open_Omega = -5.0f;
     float Spring_Current = -1000.0f;
     float Clamp_Current_Max = 2000.0f;
+    // 增量旋转时夹爪 Roll 目标相对当前角的最大超前量（取 PI * 0.8 在 ±π 优弧边界前留 20% 余量，防优弧反转）
+    float Roll_Max_Lead_Radian = PI * 0.8f;
+    // DM3507 线圈过温迟滞报警阈值（>=75℃ 报警，<=60℃ 解除）
+    float DM_Over_Temp_On_Celsius = 75.0f;
+    float DM_Over_Temp_Off_Celsius = 60.0f;
 };
 
 // 夹爪特化达妙电机子类（多圈解卷 + 仅打包控制帧）
@@ -163,6 +168,9 @@ public:
 
     // Roll 轴目标角度与最大角速度，单位分别为 rad、rad/s
     inline void Set_Target_Roll(float __Target_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
+    // Roll 轴增量目标与最大角速度（仅在 OPENED/GRIPPED 状态生效，内部限幅在 ±Roll_Max_Lead_Radian 内防优弧反转）
+    void Set_Target_Roll_Delta(float __Delta_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
+    inline float Get_Target_Roll_Radian() const;
     inline void Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command);
 
     // 目标夹持基础电流，使用 CAN 映射值，限于 0 ~ Clamp_Current_Max；不包含随动速度环输出
@@ -184,6 +192,8 @@ public:
 
     inline Enum_DM_Motor_Status Get_DM_Motor_Rotary_Status();
     inline Enum_DJI_Motor_Status Get_DJI_Motor_Clamp_Status();
+    // DM3507 线圈过温报警查询（仅供交互层蜂鸣器提示，不与 Gripper_Control_Type_ERROR 混用）
+    inline bool Is_Over_Temp() const;
 
     // 2ms 控制周期主解算回调：运动学 -> 张合状态机 -> 电机输出打包
     void TIM_Calculate_PeriodElapsedCallback();
@@ -196,9 +206,10 @@ private:
     Struct_Gripper_FSM_Const FSM_Const;
     Struct_Gripper_Control_Const Control_Const;
 
-    // 夹爪自身控制状态（volatile 保证遥控器串口回调与 2ms 控制任务间可见性）与最近一次触发 ERROR 的 DM3507 故障码
-    volatile Enum_Gripper_Control_Type Gripper_Control_Type = Gripper_Control_Type_DISABLE;
+    // 夹爪自身控制状态与最近一次触发 ERROR 的 DM3507 故障码
+    Enum_Gripper_Control_Type Gripper_Control_Type = Gripper_Control_Type_DISABLE;
     Enum_DM_Motor_ErrorCode Last_DM_Error_Code = ERROR_Disabled;
+    bool DM_Over_Temp_Alarm = false;
 
     // Roll 控制变量
     float Target_Roll_Radian = 0.0f;
@@ -254,6 +265,11 @@ inline void Class_Gripper::Set_Target_Roll(float __Target_Roll_Radian, float __T
     }
 }
 
+inline float Class_Gripper::Get_Target_Roll_Radian() const
+{
+    return Target_Roll_Radian;
+}
+
 inline void Class_Gripper::Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command)
 {
     Gripper_Clamp_Command = __Gripper_Clamp_Command;
@@ -302,6 +318,11 @@ inline Enum_DM_Motor_Status Class_Gripper::Get_DM_Motor_Rotary_Status()
 inline Enum_DJI_Motor_Status Class_Gripper::Get_DJI_Motor_Clamp_Status()
 {
     return DJI_Motor_Clamp.Get_DJI_Motor_Status();
+}
+
+inline bool Class_Gripper::Is_Over_Temp() const
+{
+    return DM_Over_Temp_Alarm;
 }
 
 #endif

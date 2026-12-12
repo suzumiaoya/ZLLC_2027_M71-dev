@@ -217,14 +217,12 @@ void Class_Gripper::Init()
     Target_Clamp_Current = Control_Const.Clamp_Current_Max;
     Gripper_Control_Type = Gripper_Control_Type_DISABLE;
     Last_DM_Error_Code = ERROR_Disabled;
+    DM_Over_Temp_Alarm = false;
     Clamp_FSM.Init(Gripper_Clamp_Status_NUM, Gripper_Clamp_Status_DISABLED);
 }
 
 void Class_Gripper::Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper_Control_Type)
 {
-    // 关中断短临界区保护：遥控器串口回调与 2ms 周期任务均可能修改控制状态
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
     if (__Gripper_Control_Type == Gripper_Control_Type_DISABLE)
     {
         // 整臂失能时允许从任意状态（含 ERROR）退出
@@ -240,18 +238,14 @@ void Class_Gripper::Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper
     {
         Gripper_Control_Type = Gripper_Control_Type_ERROR;
     }
-    __set_PRIMASK(primask);
 }
 
 bool Class_Gripper::Try_Recover_From_Error()
 {
     // 由交互层模式切换（SWB 跳变沿）调用；仅当电机在线且清错完成后退回 DISABLE，
-    // 再由 Class_RoboticArm 下一 2ms 周期在无扰锁存当前角后重新切回 ENABLE
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    // 再由下一 2ms 周期切回 ENABLE
     if (Gripper_Control_Type != Gripper_Control_Type_ERROR)
     {
-        __set_PRIMASK(primask);
         return false;
     }
     const Enum_DM_Motor_ErrorCode dm_err = DM_Motor_Rotary.Get_ErrorCode();
@@ -259,12 +253,24 @@ bool Class_Gripper::Try_Recover_From_Error()
         ((dm_err != ERROR_Disabled) && (dm_err != ERROR_Enabled)))
     {
         // 若故障尚未消除（如仍处于过温保护阈值内），保持 ERROR 等候下次切换重试
-        __set_PRIMASK(primask);
         return false;
     }
     Gripper_Control_Type = Gripper_Control_Type_DISABLE;
-    __set_PRIMASK(primask);
     return true;
+}
+
+void Class_Gripper::Set_Target_Roll_Delta(float __Delta_Roll_Radian, float __Target_Roll_Omega_Radian)
+{
+    Target_Roll_Omega_Radian = fabsf(__Target_Roll_Omega_Radian);
+    Enum_Gripper_Clamp_Status status = Get_Gripper_Clamp_Status();
+    if ((status == Gripper_Clamp_Status_OPENED) ||
+        (status == Gripper_Clamp_Status_GRIPPED))
+    {
+        float lead_err = Normalize_Angle_Radian_PI_to_PI(Target_Roll_Radian - Gripper_Data.Now_Roll_Radian) +
+                         __Delta_Roll_Radian;
+        Math_Constrain(&lead_err, -Control_Const.Roll_Max_Lead_Radian, Control_Const.Roll_Max_Lead_Radian);
+        Target_Roll_Radian = Normalize_Angle_Radian_PI_to_PI(Gripper_Data.Now_Roll_Radian + lead_err);
+    }
 }
 
 void Class_Gripper::Set_Target_Clamp_Current(float __Target_Clamp_Current)
@@ -309,13 +315,28 @@ void Class_Gripper::Step_Clamp_FSM(uint32_t period_ms)
 
     const bool dm_online = (DM_Motor_Rotary.Get_DM_Motor_Status() == DM_Motor_Status_ENABLE);
     const bool dji_online = (DJI_Motor_Clamp.Get_DJI_Motor_Status() == DJI_Motor_Status_ENABLE);
+    if (!dm_online)
+    {
+        DM_Over_Temp_Alarm = false;
+    }
+    else
+    {
+        float rotor_temp = DM_Motor_Rotary.Get_Now_Rotor_Temperature();
+        if (rotor_temp >= Control_Const.DM_Over_Temp_On_Celsius)
+        {
+            DM_Over_Temp_Alarm = true;
+        }
+        else if (rotor_temp <= Control_Const.DM_Over_Temp_Off_Celsius)
+        {
+            DM_Over_Temp_Alarm = false;
+        }
+    }
+
     const Enum_DM_Motor_ErrorCode dm_err = DM_Motor_Rotary.Get_ErrorCode();
     if (dm_online && (dm_err != ERROR_Disabled) && (dm_err != ERROR_Enabled))
     {
         // 记录故障码供调试排查；若当前处于使能态则立即转入 ERROR 并锁存当前角度、目标速度清零
         Last_DM_Error_Code = dm_err;
-        const uint32_t primask = __get_PRIMASK();
-        __disable_irq();
         if (Gripper_Control_Type == Gripper_Control_Type_ENABLE)
         {
             Gripper_Control_Type = Gripper_Control_Type_ERROR;
@@ -323,7 +344,6 @@ void Class_Gripper::Step_Clamp_FSM(uint32_t period_ms)
             Target_DM_Radian = DM_Motor_Rotary.Get_Now_Multi_Turn_Radian();
             Target_DM_Omega = 0.0f;
         }
-        __set_PRIMASK(primask);
     }
 
     if (!dm_online || !dji_online)

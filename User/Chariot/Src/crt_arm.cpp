@@ -230,6 +230,16 @@ void Class_Joint_Gripper::Set_Joint_Target_Radian(float target_joint_radian, flo
     Set_Target_Roll(target_roll_radian, max_joint_omega);
 }
 
+void Class_Joint_Gripper::Set_Joint_Target_Radian_Delta(float delta_joint_radian, float max_joint_omega)
+{
+    Set_Target_Roll_Delta(delta_joint_radian * Roll_Sign, max_joint_omega);
+}
+
+float Class_Joint_Gripper::Get_Joint_Target_Radian() const
+{
+    return Normalize_Angle_Radian_PI_to_PI(Roll_Sign * (Get_Target_Roll_Radian() - Joint_Zero_Offset));
+}
+
 float Class_Joint_Gripper::Get_Joint_Radian() const
 {
     return Normalize_Angle_Radian_PI_to_PI(Roll_Sign * (Get_Now_Roll_Radian() - Joint_Zero_Offset));
@@ -293,12 +303,24 @@ void Class_RoboticArm::Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, floa
             Math_Constrain(&__Target_Radian, J5_Pitch_2325.Get_Joint_Min_Radian(), J5_Pitch_2325.Get_Joint_Max_Radian());
             break;
         case RoboticArm_Joint_J6:
-            __Target_Radian = Normalize_Angle_Radian_PI_to_PI(__Target_Radian);
-            break;
+            Gripper.Set_Joint_Target_Radian(__Target_Radian, Target_Joint_Omega[RoboticArm_Joint_J6]);
+            return;
         default:
             return;
     }
     Target_Joint_Radian[joint] = __Target_Radian;
+}
+
+void Class_RoboticArm::Set_Target_Joint_Radian_Delta(Enum_RoboticArm_Joint joint, float __Delta_Radian)
+{
+    if (joint == RoboticArm_Joint_J6)
+    {
+        Gripper.Set_Joint_Target_Radian_Delta(__Delta_Radian, Target_Joint_Omega[RoboticArm_Joint_J6]);
+    }
+    else if (joint < RoboticArm_Joint_J6)
+    {
+        Set_Target_Joint_Radian(joint, Target_Joint_Radian[joint] + __Delta_Radian);
+    }
 }
 
 void Class_RoboticArm::Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float __Target_Omega)
@@ -311,7 +333,11 @@ void Class_RoboticArm::Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float
 
 float Class_RoboticArm::Get_Target_Joint_Radian(Enum_RoboticArm_Joint joint) const
 {
-    if (joint < RoboticArm_Joint_NUM)
+    if (joint == RoboticArm_Joint_J6)
+    {
+        return Gripper.Get_Joint_Target_Radian();
+    }
+    if (joint < RoboticArm_Joint_J6)
     {
         return Target_Joint_Radian[joint];
     }
@@ -531,13 +557,8 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
 
     if (RoboticArm_Control_Type == RoboticArm_Control_Type_NORMAL)
     {
-        // 夹爪处于 DISABLE 或 ERROR 时均将 J6 目标锁存为当前角，避免故障期间累积目标偏差，待恢复后无扰切回 ENABLE
-        if (Gripper.Get_Gripper_Control_Type() != Gripper_Control_Type_ENABLE)
-        {
-            Target_Joint_Radian[RoboticArm_Joint_J6] = Now_Joint_Radian[RoboticArm_Joint_J6];
-        }
+        // J6 目标由 Gripper 自身维护与锁存，此处仅同步使能指令
         Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
-        Gripper.Set_Joint_Target_Radian(Target_Joint_Radian[RoboticArm_Joint_J6], Target_Joint_Omega[RoboticArm_Joint_J6]);
 
         if (Calibration_FSM.Get_Now_Status_Serial() == RoboticArm_Cali_Status_DONE)
         {
