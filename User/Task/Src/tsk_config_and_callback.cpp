@@ -604,6 +604,9 @@ void Task1ms_TIM5_Callback()
     Referee_DMA_Service();
     CAN_Error_Service();
 
+    // 1ms 固定节拍驱动板载蜂鸣器状态机
+    buzzer_taskScheduler(&buzzer);
+
     if (!start_flag)
     {
         init_finished++;
@@ -770,7 +773,7 @@ extern "C" void Task_Init()
     /********************************* 交互层初始化 *********************************/
 
     //__disable_irq();
-    chariot.Init();
+    chariot.Init(0.08f);
     //__enable_irq();
 
     /********************************* 使能调度时钟 *********************************/

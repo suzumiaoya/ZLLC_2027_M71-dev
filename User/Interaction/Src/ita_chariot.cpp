@@ -33,8 +33,10 @@ bool Reset_Pitch_2 = false;
  * @brief 控制交互端初始化
  *
  */
-void Class_Chariot::Init(float __DR16_Dead_Zone)
+void Class_Chariot::Init(float __Rocker_Dead_Zone)
 {
+    Rocker_Dead_Zone = __Rocker_Dead_Zone;
+
     #ifdef CHASSIS
     
         Boardc_BMI.Init();
@@ -74,7 +76,6 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
 
         //遥控器
         DR16.Init(&huart5,&huart1);
-        DR16_Dead_Zone = __DR16_Dead_Zone;   
 
         // 初始化活动控制器为无
         Active_Controller = Controller_NONE;
@@ -100,8 +101,7 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
         FS_I6X.Init(FS_I6X_Stick_Mode_2);
         Teach_Pendant.Init();
         Arm_Teach_Active = false;
-        Arm_SWB_Tracked = false;
-        Arm_Pre_SWB_Down = false;
+        Pre_SWB = FS_Switch_Status_MIDDLE;
         Arm_Gripper_OverTemp_Alarm = false;
 
     #endif
@@ -109,6 +109,22 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
     HAL_TIM_PWM_Init(&htim12);
     HAL_TIM_PWM_Start(&htim12,TIM_CHANNEL_2);
     buzzer_init_example();
+}
+
+float Class_Chariot::Rocker_Dead_Zone_Clip(float Value) const
+{
+    return (Math_Abs(Value) > Rocker_Dead_Zone) ? Value : 0.0f;
+}
+
+float Class_Chariot::Rocker_Dead_Zone_Map(float Value) const
+{
+    float abs_value = Math_Abs(Value);
+    if (abs_value <= Rocker_Dead_Zone || Rocker_Dead_Zone >= 1.0f)
+    {
+        return 0.0f;
+    }
+    float scaled = (abs_value - Rocker_Dead_Zone) / (1.0f - Rocker_Dead_Zone);
+    return (Value >= 0.0f) ? scaled : -scaled;
 }
 
 
@@ -364,9 +380,9 @@ void Class_Chariot::Control_Chassis()
     if (Active_Controller == Controller_DR16 && DR16_Control_Type == DR16_Control_Type_REMOTE)
     {
         // 排除遥控器死区
-        dr16_l_x = (Math_Abs(DR16.Get_Left_X()) > DR16_Dead_Zone) ? DR16.Get_Left_X() : 0;
-        dr16_l_y = (Math_Abs(DR16.Get_Left_Y()) > DR16_Dead_Zone) ? DR16.Get_Left_Y() : 0;
-        dr16_r_x = (Math_Abs(DR16.Get_Right_X()) > DR16_Dead_Zone) ? DR16.Get_Right_X() : 0;
+        dr16_l_x = (Math_Abs(DR16.Get_Left_X()) > Rocker_Dead_Zone) ? DR16.Get_Left_X() : 0;
+        dr16_l_y = (Math_Abs(DR16.Get_Left_Y()) > Rocker_Dead_Zone) ? DR16.Get_Left_Y() : 0;
+        dr16_r_x = (Math_Abs(DR16.Get_Right_X()) > Rocker_Dead_Zone) ? DR16.Get_Right_X() : 0;
 
         // 设定矩形到圆形映射进行控制
         chassis_velocity_x = dr16_l_x * sqrt(1.0f - dr16_l_y * dr16_l_y / 2.0f) * Chassis.Get_Velocity_X_Max();
@@ -409,8 +425,8 @@ void Class_Chariot::Control_Chassis()
     else if (Active_Controller == Controller_VT13 && VT13_Control_Type == VT13_Control_Type_REMOTE)
     {
         // 排除遥控器死区
-        vt13_l_x = (Math_Abs(VT13.Get_Left_X()) > DR16_Dead_Zone) ? VT13.Get_Left_X() : 0;
-        vt13_l_y = (Math_Abs(VT13.Get_Left_Y()) > DR16_Dead_Zone) ? VT13.Get_Left_Y() : 0;
+        vt13_l_x = (Math_Abs(VT13.Get_Left_X()) > Rocker_Dead_Zone) ? VT13.Get_Left_X() : 0;
+        vt13_l_y = (Math_Abs(VT13.Get_Left_Y()) > Rocker_Dead_Zone) ? VT13.Get_Left_Y() : 0;
 
         // 设定矩形到圆形映射进行控制
         chassis_velocity_x = vt13_l_x * sqrt(1.0f - vt13_l_y * vt13_l_y / 2.0f) * Chassis.Get_Velocity_X_Max();
@@ -658,8 +674,8 @@ void Class_Chariot::Control_Gimbal()
     if (Active_Controller == Controller_DR16 && DR16_Control_Type == DR16_Control_Type_REMOTE)
     {
         // 排除遥控器死区
-        dr16_y = (Math_Abs(DR16.Get_Right_X()) > DR16_Dead_Zone) ? DR16.Get_Right_X() : 0;
-        dr16_r_y = (Math_Abs(DR16.Get_Right_Y()) > DR16_Dead_Zone) ? DR16.Get_Right_Y() : 0;
+        dr16_y = (Math_Abs(DR16.Get_Right_X()) > Rocker_Dead_Zone) ? DR16.Get_Right_X() : 0;
+        dr16_r_y = (Math_Abs(DR16.Get_Right_Y()) > Rocker_Dead_Zone) ? DR16.Get_Right_Y() : 0;
 
         if (DR16.Get_Left_Switch() == DR16_Switch_Status_DOWN) // 左下自瞄
         {
@@ -693,8 +709,8 @@ void Class_Chariot::Control_Gimbal()
     else if (Active_Controller == Controller_VT13 && VT13_Control_Type == VT13_Control_Type_REMOTE)
     {
         // 排除遥控器死区
-        vt13_y = (Math_Abs(VT13.Get_Right_X()) > DR16_Dead_Zone) ? VT13.Get_Right_X() : 0;
-        vt13_r_y = (Math_Abs(VT13.Get_Right_Y()) > DR16_Dead_Zone) ? VT13.Get_Right_Y() : 0;
+        vt13_y = (Math_Abs(VT13.Get_Right_X()) > Rocker_Dead_Zone) ? VT13.Get_Right_X() : 0;
+        vt13_r_y = (Math_Abs(VT13.Get_Right_Y()) > Rocker_Dead_Zone) ? VT13.Get_Right_Y() : 0;
 
         if (Gimbal.Get_Gimbal_Control_Type() == Gimbal_Control_Type_DISABLE)
         {
@@ -1270,7 +1286,7 @@ void Class_Chariot::TIM_Calculate_PeriodElapsedCallback()
     //传输数据给上位机
     MiniPC.TIM_Write_PeriodElapsedCallback();
 #elif defined(ROBOTIC_ARM)
-    // DM3507 线圈温度迟滞蜂鸣报警阈值（>=75℃ 开启，<=60℃ 关闭；迟滞区间防边界抖动，停响即可切换 SWB 尝试恢复）
+    // DM3507 线圈温度迟滞报警阈值（>=75℃ 报警，<=60℃ 解除）
     static constexpr float Gripper_Rotor_Temp_Alarm_On_Celsius = 75.0f;
     static constexpr float Gripper_Rotor_Temp_Alarm_Off_Celsius = 60.0f;
 
@@ -1278,12 +1294,11 @@ void Class_Chariot::TIM_Calculate_PeriodElapsedCallback()
 
     if (Test_Arm.Gripper.Get_DM_Motor_Rotary_Status() != DM_Motor_Status_ENABLE)
     {
-        // 电机掉线时不沿用旧温度锁存报警
         Arm_Gripper_OverTemp_Alarm = false;
     }
     else
     {
-        const float rotor_temp = Test_Arm.Gripper.DM_Motor_Rotary.Get_Now_Rotor_Temperature();
+        float rotor_temp = Test_Arm.Gripper.DM_Motor_Rotary.Get_Now_Rotor_Temperature();
         if (rotor_temp >= Gripper_Rotor_Temp_Alarm_On_Celsius)
         {
             Arm_Gripper_OverTemp_Alarm = true;
@@ -1295,11 +1310,8 @@ void Class_Chariot::TIM_Calculate_PeriodElapsedCallback()
     }
     if (Arm_Gripper_OverTemp_Alarm)
     {
-        // 复用共用 buzzer 已有离线提示任务，持续报警直至温度回落 <=60℃（不修改共用 buzzer.c）
         buzzer_setTask(&buzzer, BUZZER_DEVICE_OFFLINE_PRIORITY);
     }
-    // 2ms 控制任务周期调用满足 BUZZER_TASK_TICK_DIFFERENCE_TOLERANCE(20ms) 容差要求
-    buzzer_taskScheduler(&buzzer);
 #endif
 }
 
@@ -1624,101 +1636,48 @@ void Class_Chariot::TIM_Control_Callback()
     Control_Booster();
 }
 #elif defined(ROBOTIC_ARM)
-namespace
+void Class_Chariot::Sync_Arm_Target_To_Now()
 {
-// 交互控制周期（2ms 固定调度）与 FS-i6X 摇杆死区（归一化范围 [-1, 1]）
-constexpr float Arm_Control_Period_S = 0.002f;
-constexpr float Arm_Stick_Dead_Zone = 0.08f;
-// 各关节满杆增量角速度（rad/s，不大于默认关节限速 1.0 rad/s；实机反向可直接改符号）
-constexpr float Arm_Stick_Max_Omega[RoboticArm_Joint_NUM] = {
-    0.8f, // J1 Yaw   (摇杆模式 SWC 上/中: Left_X)
-    0.8f, // J2 Pitch (摇杆模式 SWC 上/中: Left_Y)
-    0.8f, // J3 Pitch (摇杆模式 SWC 上/中: Right_Y)
-    1.0f, // J4 Roll  (摇杆模式 SWC 上/中: Right_X)
-    1.0f, // J5 Pitch (摇杆模式 SWC 下拨: Left_Y)
-    1.0f, // J6 Roll  (摇杆模式 SWC 下拨: Left_X)
-};
-// 示教器到主臂的关节方向与零偏映射（示教器 J0..J4 对应主臂 J1..J5，J5 增量对应主臂 J6）
-constexpr float Arm_Teach_Joint_Sign[RoboticArm_Joint_NUM] = {
-    1.0f, // J1
-    1.0f, // J2
-    1.0f, // J3
-    1.0f, // J4
-    1.0f, // J5
-    1.0f, // J6 (增量符号)
-};
-constexpr float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {
-    0.0f, // J1
-    0.0f, // J2
-    0.0f, // J3
-    0.0f, // J4
-    0.0f, // J5
-};
-// 限幅 J6 目标超前当前角在 (-pi, pi) 内，避免 Class_Gripper 优弧映射在高速旋转时反向
-constexpr float Arm_Teach_J6_Max_Lead_Rad = 2.8f;
-// 示教器 J5 增量映射到主臂 J6 的缩放系数
-constexpr float Arm_Teach_J6_Delta_Scale = 0.5f;
-
-float Apply_Stick_Dead_Zone(float value, float dead_zone)
-{
-    const float abs_value = fabsf(value);
-    if (abs_value <= dead_zone)
+    for (uint8_t j = 0; j < RoboticArm_Joint_NUM; ++j)
     {
-        return 0.0f;
-    }
-    const float scaled = (abs_value - dead_zone) / (1.0f - dead_zone);
-    return (value >= 0.0f) ? scaled : -scaled;
-}
-} // namespace
-
-void Class_Chariot::Latch_Arm_Targets_To_Now()
-{
-    for (uint8_t j = 0U; j < RoboticArm_Joint_NUM; ++j)
-    {
-        const Enum_RoboticArm_Joint joint = static_cast<Enum_RoboticArm_Joint>(j);
+        Enum_RoboticArm_Joint joint = static_cast<Enum_RoboticArm_Joint>(j);
         Test_Arm.Set_Target_Joint_Radian(joint, Test_Arm.Get_Now_Joint_Radian(joint));
     }
 }
 
 void Class_Chariot::Control_RoboticArm()
 {
-    // 遥控器离线、失控或 SWA 未下拨：失能整臂并清零模式与未消费增量
+    // 遥控器离线、失控或 SWA 未下拨：失能整臂并复位状态
     if (FS_I6X.Get_FS_Connection_Status() != FS_Connection_Status_ONLINE ||
         FS_I6X.Get_FS_Failsafe() ||
         FS_I6X.Get_SWA() != FS_Switch_Status_DOWN)
     {
         Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_DISABLE);
         Arm_Teach_Active = false;
-        Arm_SWB_Tracked = false;
+        Pre_SWB = FS_Switch_Status_MIDDLE;
         Teach_Pendant.Clear_Pending_J5_Delta();
         return;
     }
 
     Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_NORMAL);
 
-    // SWD 控制夹爪张合：上拨（开机默认）为闭合，下拨为张开
-    const Enum_Gripper_Clamp_Command clamp_cmd =
+    // SWD 控制夹爪张合：上拨闭合，下拨张开
+    Enum_Gripper_Clamp_Command clamp_cmd =
         (FS_I6X.Get_SWD() == FS_Switch_Status_DOWN) ? Gripper_Clamp_Command_OPEN : Gripper_Clamp_Command_CLOSE;
     Test_Arm.Gripper.Set_Gripper_Clamp_Command(clamp_cmd);
 
-    // 遥控器与示教器模式切换（SWB 跳变沿）：首次仅记录初始档位，此后无论示教器是否在线，
-    // 只要检测到档位切换且夹爪处于 ERROR，就尝试清错恢复；若故障未除则保持 ERROR 等候下次切换
-    const bool swb_down = (FS_I6X.Get_SWB() == FS_Switch_Status_DOWN);
-    if (!Arm_SWB_Tracked)
+    // SWB 切换沿：夹爪处于 ERROR 时尝试清错恢复
+    Enum_FS_Switch_Status now_swb = FS_I6X.Get_SWB();
+    if (Pre_SWB != FS_Switch_Status_MIDDLE && now_swb != Pre_SWB)
     {
-        Arm_SWB_Tracked = true;
-        Arm_Pre_SWB_Down = swb_down;
-    }
-    else if (swb_down != Arm_Pre_SWB_Down)
-    {
-        Arm_Pre_SWB_Down = swb_down;
         if (Test_Arm.Gripper.Get_Gripper_Control_Type() == Gripper_Control_Type_ERROR)
         {
             Test_Arm.Gripper.Try_Recover_From_Error();
         }
     }
+    Pre_SWB = now_swb;
 
-    // 初次上电校准未完成前，禁止外部控制机械臂
+    // 首次校准未完成前不接收外部目标
     if (!Test_Arm.Get_RoboticArm_Initialized())
     {
         Arm_Teach_Active = false;
@@ -1726,15 +1685,15 @@ void Class_Chariot::Control_RoboticArm()
         return;
     }
 
-    // SWB 下拨：启用串口示教器控制
-    if (FS_I6X.Get_SWB() == FS_Switch_Status_DOWN)
+    // SWB 下拨：示教器控制
+    if (now_swb == FS_Switch_Status_DOWN)
     {
         if (Teach_Pendant.Get_Connection_Status() != Teach_Pendant_Status_ONLINE ||
             !Teach_Pendant.Has_Valid_Frame())
         {
             if (Arm_Teach_Active)
             {
-                Latch_Arm_Targets_To_Now();
+                Sync_Arm_Target_To_Now();
                 Arm_Teach_Active = false;
             }
             Teach_Pendant.Clear_Pending_J5_Delta();
@@ -1743,30 +1702,29 @@ void Class_Chariot::Control_RoboticArm()
 
         if (!Arm_Teach_Active)
         {
-            // 进入示教控制沿：清掉之前积压的 J5 增量并锁存 J6 当前角，J1~J5 直接跟随示教器绝对角
             Teach_Pendant.Clear_Pending_J5_Delta();
             Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
                                              Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
             Arm_Teach_Active = true;
         }
 
-        for (uint8_t i = 0U; i < TEACH_PENDANT_ABS_JOINT_COUNT; ++i)
+        for (uint8_t i = 0; i < TEACH_PENDANT_ABS_JOINT_COUNT; ++i)
         {
-            const float target_rad = Arm_Teach_Joint_Sign[i] * Teach_Pendant.Get_Joint_Radian(i) +
-                                     Arm_Teach_Joint_Offset[i];
+            float target_rad = Arm_Teach_Joint_Sign[i] * Teach_Pendant.Get_Joint_Radian(i) +
+                               Arm_Teach_Joint_Offset[i];
             Test_Arm.Set_Target_Joint_Radian(static_cast<Enum_RoboticArm_Joint>(i), target_rad);
         }
 
-        const float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] *
-                               Arm_Teach_J6_Delta_Scale *
-                               Teach_Pendant.Consume_J5_Delta();
-        const Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
+        float j6_delta = Arm_Teach_Joint_Sign[RoboticArm_Joint_J6] *
+                         Arm_Teach_J6_Delta_Scale *
+                         Teach_Pendant.Consume_J5_Delta();
+        Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
         if (clamp_status == Gripper_Clamp_Status_OPENED || clamp_status == Gripper_Clamp_Status_GRIPPED)
         {
             if (j6_delta != 0.0f)
             {
-                const float now_j6 = Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6);
-                const float cur_target_j6 = Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J6);
+                float now_j6 = Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6);
+                float cur_target_j6 = Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J6);
                 float lead_err = Normalize_Angle_Radian_PI_to_PI(cur_target_j6 - now_j6) + j6_delta;
                 Math_Constrain(&lead_err, -Arm_Teach_J6_Max_Lead_Rad, Arm_Teach_J6_Max_Lead_Rad);
                 Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6, now_j6 + lead_err);
@@ -1774,60 +1732,72 @@ void Class_Chariot::Control_RoboticArm()
         }
         else
         {
-            // 张合运动期间保持 J6 目标角跟随当前角，防止张合结束后突跳
+            // 张合期间保持 J6 目标角跟随当前角，防止张合结束后突跳
             Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
                                              Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
         }
         return;
     }
 
-    // SWB 非下拨：切换回摇杆控制，退出示教时先锁存当前角做无扰切换
+    // SWB 非下拨：摇杆控制，退出示教时先同步当前角做无扰切换
     if (Arm_Teach_Active)
     {
-        Latch_Arm_Targets_To_Now();
+        Sync_Arm_Target_To_Now();
         Arm_Teach_Active = false;
     }
     Teach_Pendant.Clear_Pending_J5_Delta();
 
-    const float left_x = Apply_Stick_Dead_Zone(FS_I6X.Get_Left_X(), Arm_Stick_Dead_Zone);
-    const float left_y = Apply_Stick_Dead_Zone(FS_I6X.Get_Left_Y(), Arm_Stick_Dead_Zone);
-    const float right_x = Apply_Stick_Dead_Zone(FS_I6X.Get_Right_X(), Arm_Stick_Dead_Zone);
-    const float right_y = Apply_Stick_Dead_Zone(FS_I6X.Get_Right_Y(), Arm_Stick_Dead_Zone);
-
-    auto step_joint = [&](Enum_RoboticArm_Joint joint, float stick_input)
-    {
-        if (stick_input == 0.0f)
-        {
-            return;
-        }
-        const float next_rad = Test_Arm.Get_Target_Joint_Radian(joint) +
-                               stick_input * Arm_Stick_Max_Omega[joint] * Arm_Control_Period_S;
-        Test_Arm.Set_Target_Joint_Radian(joint, next_rad);
-    };
+    float left_x  = Rocker_Dead_Zone_Map(FS_I6X.Get_Left_X());
+    float left_y  = Rocker_Dead_Zone_Map(FS_I6X.Get_Left_Y());
+    float right_x = Rocker_Dead_Zone_Map(FS_I6X.Get_Right_X());
+    float right_y = Rocker_Dead_Zone_Map(FS_I6X.Get_Right_Y());
 
     if (FS_I6X.Get_SWC() == FS_Switch_Status_DOWN)
     {
-        // SWC 下拨：左摇杆控制后两轴（Left_Y -> J5 Pitch, Left_X -> J6 Roll）
-        step_joint(RoboticArm_Joint_J5, left_y);
+        // SWC 下拨：左摇杆控制 J5 Pitch / J6 Roll
+        if (left_y != 0.0f)
+        {
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J5,
+                Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J5) + left_y * Arm_Rocker_Max_Omega[RoboticArm_Joint_J5] * Arm_Control_Period);
+        }
 
-        const Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
+        Enum_Gripper_Clamp_Status clamp_status = Test_Arm.Gripper.Get_Gripper_Clamp_Status();
         if (clamp_status == Gripper_Clamp_Status_OPENED || clamp_status == Gripper_Clamp_Status_GRIPPED)
         {
-            step_joint(RoboticArm_Joint_J6, left_x);
+            if (left_x != 0.0f)
+            {
+                Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6,
+                    Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J6) + left_x * Arm_Rocker_Max_Omega[RoboticArm_Joint_J6] * Arm_Control_Period);
+            }
         }
         else
         {
-            // 张合运动期间保持 J6 目标角跟随当前角，防止张合结束后突跳
             Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J6, Test_Arm.Get_Now_Joint_Radian(RoboticArm_Joint_J6));
         }
     }
     else
     {
-        // SWC 非下拨：左摇杆控制 J1 Yaw / J2 Pitch，右摇杆控制 J3 Pitch / J4 Roll
-        step_joint(RoboticArm_Joint_J1, left_x);
-        step_joint(RoboticArm_Joint_J2, left_y);
-        step_joint(RoboticArm_Joint_J3, right_y);
-        step_joint(RoboticArm_Joint_J4, right_x);
+        // SWC 非下拨：左摇杆控制 J1/J2，右摇杆控制 J3/J4
+        if (left_x != 0.0f)
+        {
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J1,
+                Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J1) + left_x * Arm_Rocker_Max_Omega[RoboticArm_Joint_J1] * Arm_Control_Period);
+        }
+        if (left_y != 0.0f)
+        {
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J2,
+                Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J2) + left_y * Arm_Rocker_Max_Omega[RoboticArm_Joint_J2] * Arm_Control_Period);
+        }
+        if (right_y != 0.0f)
+        {
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J3,
+                Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J3) + right_y * Arm_Rocker_Max_Omega[RoboticArm_Joint_J3] * Arm_Control_Period);
+        }
+        if (right_x != 0.0f)
+        {
+            Test_Arm.Set_Target_Joint_Radian(RoboticArm_Joint_J4,
+                Test_Arm.Get_Target_Joint_Radian(RoboticArm_Joint_J4) + right_x * Arm_Rocker_Max_Omega[RoboticArm_Joint_J4] * Arm_Control_Period);
+        }
     }
 }
 #endif

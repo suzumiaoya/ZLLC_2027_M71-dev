@@ -255,7 +255,7 @@ public:
         Class_Teach_Pendant Teach_Pendant;
     #endif
 
-    void Init(float __DR16_Dead_Zone = 0);
+    void Init(float __Rocker_Dead_Zone = 0.0f);
     
     #ifdef CHASSIS
 
@@ -345,8 +345,12 @@ public:
 
 protected:
 
-    //遥控器拨动的死区, 0~1
-    float DR16_Dead_Zone;
+    // 遥控器摇杆死区（Rocker 即摇杆），范围 0~1
+    float Rocker_Dead_Zone = 0.0f;
+    // 摇杆死区硬截断：死区内输出 0，死区外原值返回
+    float Rocker_Dead_Zone_Clip(float Value) const;
+    // 摇杆死区线性重映射：死区内输出 0，将 [Rocker_Dead_Zone, 1] 映射到 [0, 1]（负半轴同理）
+    float Rocker_Dead_Zone_Map(float Value) const;
 
     //pitch控制状态 锁定和自由控制
     Enum_Pitch_Control_Status  Pitch_Control_Status = Pitch_Status_Control_Free;
@@ -451,12 +455,23 @@ protected:
 
         void Transform_Mouse_Axis();
     #elif defined(ROBOTIC_ARM)
-        bool Arm_Teach_Active = false;
-        bool Arm_SWB_Tracked = false;              // 是否已采集一次 SWB 初始档位（防上电首帧误判边沿）
-        bool Arm_Pre_SWB_Down = false;             // 上次记录的 SWB 是否处于下拨状态（用于检测模式切换沿）
-        bool Arm_Gripper_OverTemp_Alarm = false;   // DM3507 线圈过温迟滞报警锁存标志（>=75℃ 置位，<=60℃ 复位）
+        // 机械臂交互控制周期（2ms 固定调度）
+        float Arm_Control_Period = 0.002f;
+        // 摇杆满杆时各关节增量角速度（rad/s；反向可直接改符号）
+        float Arm_Rocker_Max_Omega[RoboticArm_Joint_NUM] = {0.8f, 0.8f, 0.8f, 1.0f, 1.0f, 1.0f};
+        // 示教器到主臂的关节方向与零偏映射（示教器 J0~J4 -> 主臂 J1~J5，J5 增量 -> 主臂 J6）
+        float Arm_Teach_Joint_Sign[RoboticArm_Joint_NUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        // 示教器 J5 增量映射到主臂 J6 的缩放系数，以及 J6 目标超前当前角的上限（rad）
+        float Arm_Teach_J6_Delta_Scale = 0.5f;
+        float Arm_Teach_J6_Max_Lead_Rad = 2.8f;
 
-        void Latch_Arm_Targets_To_Now();
+        bool Arm_Teach_Active = false;
+        // 上一次记录的 SWB 档位（两档开关，MIDDLE 表示尚未采样初值）
+        Enum_FS_Switch_Status Pre_SWB = FS_Switch_Status_MIDDLE;
+        bool Arm_Gripper_OverTemp_Alarm = false;
+
+        void Sync_Arm_Target_To_Now();
         void Control_RoboticArm();
     #endif
 
