@@ -305,7 +305,7 @@ void Class_RoboticArm::Init()
 
     J2_Pitch_8009P.Init(&hfdcan1, DM_Motor_ID_0x02, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 20.0f, 12.5f,
                         0.0f, 1.7279f, 1.0f);
-    J2_Pitch_8009P.Init_MIT(30.0f, 4.5f, 4.5f / 5.0f);
+    J2_Pitch_8009P.Init_MIT(30.0f, 4.5f, 4.5f / 4.0f);
     J2_Pitch_8009P.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J3_Pitch_4340.Init(&hfdcan1, DM_Motor_ID_0x03, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 25.0f, 12.5f,
@@ -388,6 +388,10 @@ void Class_RoboticArm::Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float
     if (joint < DM_Joint_Count)
     {
         DM_Joints[joint]->Planner.Set_V_Max(__Target_Omega);
+    }
+    else if (joint == RoboticArm_Joint_J6)
+    {
+        Gripper.Roll_Planner.Set_V_Max(fabsf(__Target_Omega));
     }
 }
 
@@ -687,20 +691,20 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
     if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION ||
         RoboticArm_Control_Type == RoboticArm_Control_Type_FREEDRIVE)
     {
-        // J6 目标由 Gripper 自身维护与锁存，此处仅同步使能指令
-        Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
-
         // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入当前目标控制律
         if (Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_DONE)
         {
+            Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
             Update_Calibration_FSM();
         }
         else if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION)
         {
+            Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
             Control_Position();
         }
         else
         {
+            Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_FREEDRIVE);
             Control_Freedrive();
         }
     }

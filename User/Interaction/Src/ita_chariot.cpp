@@ -1672,7 +1672,7 @@ void Class_Chariot::Control_RoboticArm()
     Pre_SWC = now_swc;
     Pre_SWC_Initialized = true;
 
-    // SWC 三档分流：UP=自由拖动，MIDDLE=位置模式+示教器跟随，DOWN=位置模式原地悬停
+    // SWC 三档分流：UP=自由拖动，MIDDLE=位置模式+示教器跟随，DOWN=位置模式原地悬停+左摇杆 Left_X 测试夹爪 Roll
     switch (now_swc)
     {
         case FS_Switch_Status_UP:
@@ -1735,7 +1735,7 @@ void Class_Chariot::Control_RoboticArm()
         case FS_Switch_Status_DOWN:
         default:
         {
-            // 不接入摇杆控制：切出示教时锁存当前角，维持 POSITION 原地悬停
+            // 切出示教时锁存当前角，维持 J1~J5 原地悬停，并接入左摇杆 Left_X 测试夹爪 Roll 旋转
             Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_POSITION);
             if (Arm_Teach_Active)
             {
@@ -1743,6 +1743,13 @@ void Class_Chariot::Control_RoboticArm()
                 Arm_Teach_Active = false;
             }
             Teach_Pendant.Clear_Pending_J5_Delta();
+
+            float left_x = Rocker_Dead_Zone_Map(FS_I6X.Get_Left_X());
+            if (left_x != 0.0f)
+            {
+                Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J6,
+                    left_x * Arm_Gripper_Test_Max_Omega * Arm_Control_Period);
+            }
             break;
         }
     }

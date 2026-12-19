@@ -15,6 +15,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "alg_fsm.h"
+#include "alg_traj_planner.h"
 #include "dvc_djimotor.h"
 #include "dvc_dmmotor.h"
 #include <math.h>
@@ -34,16 +35,15 @@ struct Struct_Gripper_Mechanics_Const
     float Direction_DJI2CLAMP = 1.0f;
 };
 
-// 与张合状态机相关的常量（时间单位均为 ms）
+// 与张开锚定及夹持斜坡相关的常量（时间单位均为 ms）
 struct Struct_Gripper_FSM_Const
 {
-    float Stall_Omega = 0.1f;
-    float Stall_Current_Ratio = 0.9f;
-    uint16_t Ignore_Time_Ms = 50U;
-    uint16_t Confirm_Time_Ms = 20U;
-    uint16_t Clamp_Ramp_Time_Ms = 30U;
-    uint16_t Motion_Timeout_Ms = 4000U;
-    uint16_t Motion_Stop_Time_Ms = 1000U;
+    float Open_Stall_Omega = 0.30f;          // 张开触限位判定的最大相对速度，rad/s
+    float Open_Stall_Current = 3300.0f;      // 张开触限位判定的最小反向电流幅值（CAN 映射值）
+    uint16_t Ignore_Time_Ms = 50U;           // 进入 OPENING 后的初始消隐时间，ms
+    uint16_t Confirm_Time_Ms = 20U;          // 张开触限位连续确认时间，ms
+    uint16_t Clamp_Ramp_Time_Ms = 30U;       // 进入 CLAMP 后的基础夹持力斜坡时长，ms
+    uint16_t Open_Timeout_Ms = 2000U;        // OPENING 超时兜底时间（超时后原地锚定进 OPENED，不死锁），ms
 };
 
 // 夹爪控制常量（夹持坐标系下：负向为张开，正向为闭合）
@@ -52,13 +52,54 @@ struct Struct_Gripper_Control_Const
     float Omega_Kp = 1200.0f;
     float Output_Max = 9000.0f;
     float Open_Omega = -5.0f;
+    float Close_Soft_Omega = 3.0f;           // CLAMP 弹簧自由闭合时衰减电机主动出力的速度门限，rad/s
     float Spring_Current = -1000.0f;
     float Clamp_Current_Max = 2000.0f;
+    float Opening_Current_Max = 4000.0f;     // OPENING 阶段张开方向最大电流幅值（砍掉 -7300 暴力撞击）
+    float Open_Hold_Kp = 15000.0f;           // OPENED 相对位置 φ_c 保持刚度（CAN 映射值 / rad）
+    float Open_Hold_Current_Max = 3200.0f;   // OPENED 位置保持基础电流反向幅值上限（高于满张开弹簧力 ~2400）
     // 增量旋转时夹爪 Roll 目标相对当前角的最大超前量（取 PI * 0.8 在 ±π 优弧边界前留 20% 余量，防优弧反转）
     float Roll_Max_Lead_Radian = PI * 0.8f;
     // DM3507 线圈过温迟滞报警阈值（>=75℃ 报警，<=60℃ 解除）
     float DM_Over_Temp_On_Celsius = 75.0f;
     float DM_Over_Temp_Off_Celsius = 60.0f;
+};
+
+// 旋转轴 MIT 阻抗、轨迹规划、M2006 解耦前馈与堵转让步参数
+struct Struct_Gripper_MIT_Param
+{
+    // Roll 输出轴侧业务参数（Nm/rad、Nm）
+    float Roll_Kp = 6.0f;
+    float Roll_Hold_Kp = 18.0f;              // OPENING 壳体锁止刚度（Nm/rad）
+    float Roll_Max_Torque = 2.0f;
+    float Roll_Hold_Max_Torque = 3.0f;
+    float Clamp_Decouple_Gain = 1.0f;
+
+    // DM3507 电机轴侧底层阻尼（Nm·s/rad）与绕组热安全硬限幅（Nm）
+    float DM_Kd = 0.12f;
+    float DM_Hold_Kd = 0.22f;                // OPENING 阶段 DM3507 内环阻尼（Nm·s/rad）
+    float DM_Kd_Freedrive = 0.03f;
+    float DM_Torque_Safe_Max = 1.8f;
+
+    // Roll 轴三阶 S 曲线规划器参数（Roll 输出轴侧）
+    float Planner_A_Max = 20.0f;
+    float Planner_J_Max = 250.0f;
+    float Planner_Kp_Pos = 10.0f;
+
+    // 持续堵转自动锁存当前角泄力参数（仅在 CLAMP/OPENED 定位态生效）
+    bool Stall_Yield_Enable = true;
+    float Stall_Angle_Error_Rad = 0.35f;
+    float Stall_Omega_Rad = 0.15f;
+    float Stall_Torque_Ratio = 0.85f;
+    uint16_t Stall_Confirm_Time_Ms = 800U;
+    uint16_t Stall_Decay_Step_Ms = 4U;
+
+    // 运行态调试观测字段
+    uint16_t Stall_Timer_Ms = 0U;
+    bool Stall_Yield_Triggered = false;
+    float Now_Roll_Ctrl_Torque = 0.0f;
+    float Now_Clamp_Decouple_Torque = 0.0f;
+    float Now_DM_Cmd_Torque = 0.0f;
 };
 
 // 夹爪特化达妙电机子类（多圈解卷 + 仅打包控制帧）
@@ -120,7 +161,9 @@ enum Enum_Gripper_Control_Type : uint8_t
 {
     Gripper_Control_Type_DISABLE = 0,
     Gripper_Control_Type_ENABLE,
-    // DM3507 上报故障码触发的自锁失能态：禁止常规 ENABLE 覆盖，需通过 Try_Recover_From_Error() 或切 DISABLE 退出
+    // 自由拖动模式：OPENED/GRIPPED 下关断 Roll 刚度、保留轻量阻尼与 M2006 解耦前馈，切回 ENABLE 无扰接管
+    Gripper_Control_Type_FREEDRIVE,
+    // DM3507 上报故障码触发的自锁失能态：禁止常规 ENABLE/FREEDRIVE 覆盖，需通过 Try_Recover_From_Error() 或切 DISABLE 退出
     Gripper_Control_Type_ERROR,
 };
 
@@ -135,11 +178,9 @@ enum Enum_Gripper_Clamp_Command : uint8_t
 enum Enum_Gripper_Clamp_Status : uint8_t
 {
     Gripper_Clamp_Status_DISABLED = 0,
+    Gripper_Clamp_Status_CLAMP,
     Gripper_Clamp_Status_OPENING,
     Gripper_Clamp_Status_OPENED,
-    Gripper_Clamp_Status_CLOSING,
-    Gripper_Clamp_Status_GRIPPED,
-    Gripper_Clamp_Status_TIMEOUT,
     Gripper_Clamp_Status_NUM,
 };
 
@@ -148,7 +189,8 @@ struct Struct_Gripper_Data
 {
     float Now_Roll_Radian;
     float Now_Roll_Omega_Radian;
-    // M2006 与 DM 运动解耦后的相对张合角速度
+    // M2006 与 DM 运动解耦后的相对张合角及相对角速度
+    float Now_Clamp_Radian;
     float Now_Clamp_Omega_Radian;
 };
 
@@ -159,19 +201,31 @@ struct Struct_Gripper_Data
 class Class_Gripper
 {
 public:
-    // 成员电机与张合状态机（公开便于 CAN 分发、错峰发送/存活调度及 Watch 调试）
+    // 成员电机、张合状态机与 Roll 轴规划/MIT 参数（公开便于 CAN 分发、错峰发送/存活调度及 Watch 调试）
     Class_Gripper_DM_Motor DM_Motor_Rotary;
     Class_Gripper_DJI_Motor DJI_Motor_Clamp;
     Class_FSM Clamp_FSM;
+    Class_Pos_Planner Roll_Planner;
+    Struct_Gripper_MIT_Param Roll_MIT;
 
     void Init();
 
     // Roll 轴目标角度与最大角速度，单位分别为 rad、rad/s
-    inline void Set_Target_Roll(float __Target_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
+    void Set_Target_Roll(float __Target_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
     // Roll 轴增量目标与最大角速度（仅在 OPENED/GRIPPED 状态生效，内部限幅在 ±Roll_Max_Lead_Radian 内防优弧反转）
     void Set_Target_Roll_Delta(float __Delta_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
     inline float Get_Target_Roll_Radian() const;
     inline void Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command);
+
+    // Roll 轴 MIT 刚度、最大对抗力矩、内环阻尼与 M2006 解耦前馈系数配置接口
+    void Set_Roll_Stiffness(float __Roll_Kp);
+    void Set_Roll_Max_Torque(float __Roll_Max_Torque);
+    void Set_DM_Kd(float __DM_Kd);
+    void Set_DM_Kd_Freedrive(float __DM_Kd_Freedrive);
+    void Set_Clamp_Decouple_Gain(float __Clamp_Decouple_Gain);
+    inline float Get_Roll_Stiffness() const;
+    inline float Get_Roll_Max_Torque() const;
+    inline bool Is_Roll_Stall_Yielded() const;
 
     // 目标夹持基础电流，使用 CAN 映射值，限于 0 ~ Clamp_Current_Max；不包含随动速度环输出
     void Set_Target_Clamp_Current(float __Target_Clamp_Current);
@@ -179,7 +233,9 @@ public:
 
     inline float Get_Now_Roll_Radian() const;
     inline float Get_Now_Roll_Omega_Radian() const;
+    inline float Get_Now_Clamp_Radian() const;
     inline float Get_Now_Clamp_Omega_Radian() const;
+    inline float Get_Open_Anchor_Clamp_Radian() const;
 
     // 处于 ERROR 时忽略常规 ENABLE，需通过 Try_Recover_From_Error() 或整臂 DISABLE 退出
     void Set_Gripper_Control_Type(Enum_Gripper_Control_Type __Gripper_Control_Type);
@@ -214,8 +270,6 @@ private:
     // Roll 控制变量
     float Target_Roll_Radian = 0.0f;
     float Target_Roll_Omega_Radian = 5.0f;
-    float Target_DM_Radian = 0.0f;
-    float Target_DM_Omega = 0.0f;
 
     // 目标夹持基础电流映射值（不包含随动速度环输出）
     float Target_Clamp_Current = 2000.0f;
@@ -225,8 +279,10 @@ private:
 
     // 张合状态机相关变量
     Enum_Gripper_Clamp_Command Gripper_Clamp_Command = Gripper_Clamp_Command_CLOSE;
-    Enum_Gripper_Clamp_Command Timeout_Clamp_Command = Gripper_Clamp_Command_CLOSE;
-    float Clamp_Hold_DM_Radian = 0.0f;
+    float Clamp_Hold_Roll_Total_Radian = 0.0f;
+    float Open_Anchor_Clamp_Radian = 0.0f;
+    float Roll_Follow_Omega_LPF = 0.0f;
+    float Open_Decouple_Current_LPF = -1000.0f;
     uint16_t Contact_Confirm_Time_Ms = 0U;
 
     // 旋转齿轮的连续角度及角速度（已包含 DM 到齿轮的传动比和方向）
@@ -236,8 +292,13 @@ private:
     void Calculate_Kinematics();
     void Step_Clamp_FSM(uint32_t period_ms);
     void Output();
-    void Start_Clamp_Motion(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command);
-    void Enter_Roll_Enabled_Status(Enum_Gripper_Clamp_Status __Gripper_Clamp_Status);
+    void Reset_Roll_Motion_State();
+    void Disable_Motors_Output();
+    void Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_status, float clamp_base_current);
+    void Update_Roll_Stall_Yield(float roll_error_rad, float roll_ctrl_torque, float active_roll_max_torque, uint32_t period_ms);
+    void Enter_Clamp_Status();
+    void Start_Opening_Status();
+    void Enter_Opened_Status();
 };
 
 /* Exported variables --------------------------------------------------------*/
@@ -254,20 +315,24 @@ inline bool Class_Gripper_DM_Motor::Get_Radian_Initialized() const
     return Radian_Initialized;
 }
 
-inline void Class_Gripper::Set_Target_Roll(float __Target_Roll_Radian, float __Target_Roll_Omega_Radian)
-{
-    Target_Roll_Omega_Radian = fabsf(__Target_Roll_Omega_Radian);
-    const Enum_Gripper_Clamp_Status status = Get_Gripper_Clamp_Status();
-    if ((status == Gripper_Clamp_Status_OPENED) ||
-        (status == Gripper_Clamp_Status_GRIPPED))
-    {
-        Target_Roll_Radian = Normalize_Angle_Radian_PI_to_PI(__Target_Roll_Radian);
-    }
-}
-
 inline float Class_Gripper::Get_Target_Roll_Radian() const
 {
     return Target_Roll_Radian;
+}
+
+inline float Class_Gripper::Get_Roll_Stiffness() const
+{
+    return Roll_MIT.Roll_Kp;
+}
+
+inline float Class_Gripper::Get_Roll_Max_Torque() const
+{
+    return Roll_MIT.Roll_Max_Torque;
+}
+
+inline bool Class_Gripper::Is_Roll_Stall_Yielded() const
+{
+    return Roll_MIT.Stall_Yield_Triggered;
 }
 
 inline void Class_Gripper::Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command)
@@ -290,9 +355,19 @@ inline float Class_Gripper::Get_Now_Roll_Omega_Radian() const
     return Gripper_Data.Now_Roll_Omega_Radian;
 }
 
+inline float Class_Gripper::Get_Now_Clamp_Radian() const
+{
+    return Gripper_Data.Now_Clamp_Radian;
+}
+
 inline float Class_Gripper::Get_Now_Clamp_Omega_Radian() const
 {
     return Gripper_Data.Now_Clamp_Omega_Radian;
+}
+
+inline float Class_Gripper::Get_Open_Anchor_Clamp_Radian() const
+{
+    return Open_Anchor_Clamp_Radian;
 }
 
 inline Enum_Gripper_Control_Type Class_Gripper::Get_Gripper_Control_Type() const
