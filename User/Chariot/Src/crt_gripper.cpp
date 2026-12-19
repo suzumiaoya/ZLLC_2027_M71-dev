@@ -474,7 +474,7 @@ void Class_Gripper::Update_Roll_Stall_Yield(float roll_error_rad, float roll_ctr
 
     if ((fabsf(roll_error_rad) >= Roll_MIT.Stall_Angle_Error_Rad) &&
         (fabsf(Gripper_Data.Now_Roll_Omega_Radian) <= Roll_MIT.Stall_Omega_Rad) &&
-        (fabsf(roll_ctrl_torque) >= Roll_MIT.Stall_Torque_Ratio * active_roll_max_torque))
+        ((fabsf(roll_ctrl_torque) >= Roll_MIT.Stall_Torque_Ratio * active_roll_max_torque) || DM_Over_Temp_Alarm))
     {
         Roll_MIT.Stall_Timer_Ms += static_cast<uint16_t>(period_ms);
         if (Roll_MIT.Stall_Timer_Ms >= Roll_MIT.Stall_Confirm_Time_Ms)
@@ -579,7 +579,7 @@ void Class_Gripper::TIM_Calculate_PeriodElapsedCallback()
     const bool dm_online = (DM_Motor_Rotary.Get_DM_Motor_Status() == DM_Motor_Status_ENABLE);
     const bool dji_online = (DJI_Motor_Clamp.Get_DJI_Motor_Status() == DJI_Motor_Status_ENABLE);
 
-    // 达妙线圈过温迟滞报警（仅用于蜂鸣器提示）
+    // 达妙线圈过温迟滞报警（用于蜂鸣器提示，并与 Roll 力矩阈值取或参与堵转让步判定）
     if (!dm_online)
     {
         DM_Over_Temp_Alarm = false;

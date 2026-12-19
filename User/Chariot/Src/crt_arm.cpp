@@ -280,6 +280,26 @@ void Class_Joint_Gripper::Set_Joint_Target_Radian_Delta(float delta_joint_radian
     Set_Target_Roll_Delta(delta_joint_radian * Roll_Sign, max_joint_omega);
 }
 
+void Class_Joint_Gripper::Set_Joint_Target_Omega(float max_joint_omega)
+{
+    Set_Target_Roll_Omega(max_joint_omega);
+}
+
+void Class_Joint_Gripper::Disable()
+{
+    Set_Gripper_Control_Type(Gripper_Control_Type_DISABLE);
+}
+
+void Class_Joint_Gripper::Control_Position()
+{
+    Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
+}
+
+void Class_Joint_Gripper::Control_Freedrive()
+{
+    Set_Gripper_Control_Type(Gripper_Control_Type_FREEDRIVE);
+}
+
 float Class_Joint_Gripper::Get_Joint_Target_Radian() const
 {
     return Normalize_Angle_Radian_PI_to_PI(Roll_Sign * (Get_Target_Roll_Radian() - Joint_Zero_Offset));
@@ -335,6 +355,7 @@ void Class_RoboticArm::Init()
         Gravity_Torque[joint] = 0.0f;
     }
     Target_Joint_Omega[RoboticArm_Joint_J6] = Default_Gripper_Joint_Omega;
+    Gripper.Set_Joint_Target_Omega(Default_Gripper_Joint_Omega);
 
     RoboticArm_Initialized = false;
     TCP_Payload_Enabled = false;
@@ -351,6 +372,11 @@ void Class_RoboticArm::Set_RoboticArm_Control_Type(Enum_RoboticArm_Control_Type 
 void Class_RoboticArm::Set_TCP_Payload_Enabled(bool enabled)
 {
     TCP_Payload_Enabled = enabled;
+}
+
+void Class_RoboticArm::Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command)
+{
+    Gripper.Set_Gripper_Clamp_Command(__Gripper_Clamp_Command);
 }
 
 void Class_RoboticArm::Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, float __Target_Radian)
@@ -391,7 +417,7 @@ void Class_RoboticArm::Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float
     }
     else if (joint == RoboticArm_Joint_J6)
     {
-        Gripper.Roll_Planner.Set_V_Max(fabsf(__Target_Omega));
+        Gripper.Set_Joint_Target_Omega(__Target_Omega);
     }
 }
 
@@ -650,6 +676,7 @@ void Class_RoboticArm::Control_Position()
         }
         joint->Control_Position(Target_Joint_Radian[j], Control_Period_S, Gravity_Torque[j]);
     }
+    Gripper.Control_Position();
 }
 
 // 自由拖动模式，关断位置刚度并通过轻量阻尼与 RNEA 重力前馈维持悬停
@@ -668,6 +695,7 @@ void Class_RoboticArm::Control_Freedrive()
         Target_Joint_Radian[j] = Now_Joint_Radian[j];
         DM_Joints[j]->Control_Freedrive(Gravity_Torque[j]);
     }
+    Gripper.Control_Freedrive();
 }
 
 void Class_RoboticArm::Output()
@@ -694,17 +722,15 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
         // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入当前目标控制律
         if (Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_DONE)
         {
-            Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
+            Gripper.Control_Position();
             Update_Calibration_FSM();
         }
         else if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION)
         {
-            Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_ENABLE);
             Control_Position();
         }
         else
         {
-            Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_FREEDRIVE);
             Control_Freedrive();
         }
     }
@@ -712,7 +738,7 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
     else
     {
         Disable_Controlled_Joints();
-        Gripper.Set_Gripper_Control_Type(Gripper_Control_Type_DISABLE);
+        Gripper.Disable();
         // 校准未完成时切回 DISABLE，不保留校准未完成状态，下次重新校准；已完成校准的则保留状态。
         if (Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_DONE &&
             Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_WAIT_START)

@@ -361,6 +361,7 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
     // - M2006 (0x200) 在奇数 ms（紧随 2ms 控制解算之后）发送 -> 严格 500Hz（2ms 周期）
     // - J1~J6 控制帧每 10ms 发送 2 轮 -> 200Hz（平均 5ms 周期）
     // - J1~J6 存活检测与使能/失能帧在 slot10 = 0/5 错峰执行 -> 20Hz（50ms 周期）
+    // - M2006 (0x204) 存活检测复用 mod50 == 0 空槽位执行 -> 20Hz（50ms 周期，不发送 CAN 帧）
     static uint8_t mod50 = 0;
 
     switch (mod50 % 10U)
@@ -368,6 +369,9 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
         case 0U:
             switch (mod50)
             {
+                case 0U:
+                    chariot.Test_Arm.Gripper.DJI_Motor_Clamp.TIM_Alive_PeriodElapsedCallback();
+                    break;
                 case 10U:
                     chariot.Test_Arm.J2_Pitch_8009P.TIM_Alive_PeriodElapsedCallback();
                     break;

@@ -79,7 +79,7 @@ struct Struct_Gripper_MIT_Param
 
     // 持续堵转自动锁存当前角泄力参数（仅在 CLAMP/OPENED 定位态生效）
     bool Stall_Yield_Enable = true;
-    float Stall_Angle_Error_Rad = 0.35f;
+    float Stall_Angle_Error_Rad = 0.15f;     // 常温由力矩门槛主导（~16.2°），过温 >=75℃ 时可使 8.6° 以上中等力矩卡死提前泄力
     float Stall_Omega_Rad = 0.15f;
     float Stall_Torque_Ratio = 0.85f;
     uint16_t Stall_Confirm_Time_Ms = 800U;
@@ -176,6 +176,7 @@ public:
     void Set_Target_Roll(float __Target_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
     // Roll 轴增量目标与最大角速度（仅在 CLAMP/OPENED 状态生效，内部限幅在 ±Roll_Max_Lead_Radian 内防优弧反转）
     void Set_Target_Roll_Delta(float __Delta_Roll_Radian, float __Target_Roll_Omega_Radian = 5.0f);
+    inline void Set_Target_Roll_Omega(float __Target_Roll_Omega_Radian);
     inline float Get_Target_Roll_Radian() const;
     inline float Get_Now_Roll_Radian() const;
     inline float Get_Now_Roll_Omega_Radian() const;
@@ -187,7 +188,7 @@ public:
     bool Try_Recover_From_Error();
     inline Enum_Gripper_Control_Type Get_Gripper_Control_Type() const;
     inline Enum_Gripper_Clamp_Status Get_Gripper_Clamp_Status();
-    // DM3507 线圈过温报警查询（仅供交互层蜂鸣器提示，不与 Gripper_Control_Type_ERROR 混用）
+    // DM3507 线圈过温报警查询（用于蜂鸣器提示，并参与堵转让步或条件判定，不与 Gripper_Control_Type_ERROR 混用）
     inline bool Is_Over_Temp() const;
 
     // 2ms 控制周期主解算回调：运动学 -> 安全与状态转移 -> 张合/Roll 输出打包
@@ -240,6 +241,12 @@ inline float Class_Gripper_DM_Motor::Get_Now_Multi_Turn_Radian() const
 inline bool Class_Gripper_DM_Motor::Get_Radian_Initialized() const
 {
     return Radian_Initialized;
+}
+
+inline void Class_Gripper::Set_Target_Roll_Omega(float __Target_Roll_Omega_Radian)
+{
+    Target_Roll_Omega_Radian = fabsf(__Target_Roll_Omega_Radian);
+    Roll_Planner.Set_V_Max(Target_Roll_Omega_Radian);
 }
 
 inline float Class_Gripper::Get_Target_Roll_Radian() const

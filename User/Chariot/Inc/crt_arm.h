@@ -172,6 +172,10 @@ public:
     void Init(float roll_sign = 1.0f, float zero_offset_rad = 0.0f);
     void Set_Joint_Target_Radian(float target_joint_radian, float max_joint_omega = 5.0f);
     void Set_Joint_Target_Radian_Delta(float delta_joint_radian, float max_joint_omega = 5.0f);
+    void Set_Joint_Target_Omega(float max_joint_omega);
+    void Disable();
+    void Control_Position();
+    void Control_Freedrive();
     float Get_Joint_Target_Radian() const;
     float Get_Joint_Radian() const;
     float Get_Joint_Omega() const;
@@ -208,6 +212,7 @@ public:
     void Set_RoboticArm_Control_Type(Enum_RoboticArm_Control_Type __RoboticArm_Control_Type);
     void Set_TCP_Payload_Enabled(bool enabled);
     bool Get_TCP_Payload_Enabled() const { return TCP_Payload_Enabled; }
+    void Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command);
     void Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, float __Target_Radian);
     void Set_Target_Joint_Radian_Delta(Enum_RoboticArm_Joint joint, float __Delta_Radian);
     void Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float __Target_Omega);
