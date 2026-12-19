@@ -96,12 +96,11 @@ void Class_Joint_DM_Motor::Disable()
     Set_Target_Torque(0.0f);
 }
 
-void Class_Joint_DM_Motor::Control_Position(float target_joint_rad, float dt_s, float ff_torque)
+void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, float ff_torque)
 {
-    Planner.Step(target_joint_rad, dt_s);
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
-    Set_Joint_Target_Radian(Planner.Get_Position());
-    Set_Joint_Target_Omega(Planner.Get_Velocity());
+    Set_Joint_Target_Radian(pos_rad);
+    Set_Joint_Target_Omega(vel_rad_s);
     Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain);
     Set_MIT_K_P(Kp_Pos);
     Set_MIT_K_D(Kd_Pos);
@@ -222,7 +221,8 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
                     Cali.Zero_Offset = Get_Now_Angle() - Joint_Max_Radian / Motor_To_Joint_Scale;
                     Cali_FSM.Set_Status(Joint_S2325_Cali_Status_RETURN_ZERO);
                     Reset_Planner();
-                    Control_Position(0.0f, static_cast<float>(period_ms) * 0.001f, ff_torque);
+                    Planner.Step(0.0f, static_cast<float>(period_ms) * 0.001f);
+                    Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque);
                 }
             }
             else
@@ -234,7 +234,8 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
 
         case Joint_S2325_Cali_Status_RETURN_ZERO:
         {
-            Control_Position(0.0f, static_cast<float>(period_ms) * 0.001f, ff_torque);
+            Planner.Step(0.0f, static_cast<float>(period_ms) * 0.001f);
+            Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque);
 
             if (Get_ErrorCode() == ERROR_Enabled &&
                 fabsf(Get_Joint_Radian()) <= Cali.Return_Zero_Tolerance_Radian &&
@@ -247,7 +248,8 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
 
         case Joint_S2325_Cali_Status_DONE:
         {
-            Control_Position(0.0f, static_cast<float>(period_ms) * 0.001f, ff_torque);
+            Planner.Step(0.0f, static_cast<float>(period_ms) * 0.001f);
+            Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque);
             break;
         }
 
@@ -352,7 +354,7 @@ void Class_RoboticArm::Init()
     for (uint8_t joint = 0; joint < DM_Joint_Count; ++joint)
     {
         Target_Joint_Omega[joint] = DM_Joints[joint]->Planner.Get_V_Max();
-        Gravity_Torque[joint] = 0.0f;
+        Dynamics_Torque[joint] = 0.0f;
     }
     Target_Joint_Omega[RoboticArm_Joint_J6] = Default_Gripper_Joint_Omega;
     Gripper.Set_Joint_Target_Omega(Default_Gripper_Joint_Omega);
@@ -464,7 +466,7 @@ void Class_RoboticArm::Update_Feedback()
     Kinematics.Fkine(Now_Joint_Radian, &Now_TCP_Pose);
 }
 
-void Class_RoboticArm::Update_Gravity_Torque()
+void Class_RoboticArm::Update_Dynamics_Torque()
 {
     const float alpha_step = Control_Period_S / Payload_Ramp_Time_S;
     if (TCP_Payload_Enabled)
@@ -478,54 +480,68 @@ void Class_RoboticArm::Update_Gravity_Torque()
     Math_Constrain(&Payload_Alpha, 0.0f, 1.0f);
 
     float q_rnea[RoboticArm_Joint_NUM] = {};
+    float qd_rnea[RoboticArm_Joint_NUM] = {};
+    float qdd_rnea[RoboticArm_Joint_NUM] = {};
+    const bool use_planner_deriv =
+        (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION) &&
+        (Calibration_FSM.Get_Now_Status_Serial() == RoboticArm_Cali_Status_DONE);
     for (uint8_t j = 0; j < DM_Joint_Count; ++j)
     {
         q_rnea[j] = Now_Joint_Radian[j];
+        if (use_planner_deriv)
+        {
+            qd_rnea[j] = DM_Joints[j]->Planner.Get_Velocity();
+            qdd_rnea[j] = DM_Joints[j]->Planner.Get_Acceleration();
+        }
     }
     if (!J4_Roll_2325.Is_Calibrated())
     {
         q_rnea[RoboticArm_Joint_J4] = 0.0f;
+        qd_rnea[RoboticArm_Joint_J4] = 0.0f;
+        qdd_rnea[RoboticArm_Joint_J4] = 0.0f;
     }
     if (!J5_Pitch_2325.Is_Calibrated())
     {
         q_rnea[RoboticArm_Joint_J5] = 0.0f;
+        qd_rnea[RoboticArm_Joint_J5] = 0.0f;
+        qdd_rnea[RoboticArm_Joint_J5] = 0.0f;
     }
     q_rnea[RoboticArm_Joint_J6] = Now_Joint_Radian[RoboticArm_Joint_J6];
+
+    const float *qd_ptr = use_planner_deriv ? qd_rnea : nullptr;
+    const float *qdd_ptr = use_planner_deriv ? qdd_rnea : nullptr;
 
     float tau_empty[RoboticArm_URDF_DOF] = {};
     float tau_full[RoboticArm_URDF_DOF] = {};
     if (Payload_Alpha <= 0.0f)
     {
-        if (!Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_empty, Empty_Gripper_End_Joint_Idx))
+        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_empty, Empty_Gripper_End_Joint_Idx))
         {
-            return;
-        }
-        for (uint8_t j = 0; j < DM_Joint_Count; ++j)
-        {
-            Gravity_Torque[j] = tau_empty[j];
+            for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+            {
+                Dynamics_Torque[j] = tau_empty[j];
+            }
         }
     }
     else if (Payload_Alpha >= 1.0f)
     {
-        if (!Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_full, URDF_JOINT_END))
+        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_full, URDF_JOINT_END))
         {
-            return;
-        }
-        for (uint8_t j = 0; j < DM_Joint_Count; ++j)
-        {
-            Gravity_Torque[j] = tau_full[j];
+            for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+            {
+                Dynamics_Torque[j] = tau_full[j];
+            }
         }
     }
     else
     {
-        if (!Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_empty, Empty_Gripper_End_Joint_Idx) ||
-            !Dynamics.RNEA(q_rnea, nullptr, nullptr, tau_full, URDF_JOINT_END))
+        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_empty, Empty_Gripper_End_Joint_Idx) &&
+            Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_full, URDF_JOINT_END))
         {
-            return;
-        }
-        for (uint8_t j = 0; j < DM_Joint_Count; ++j)
-        {
-            Gravity_Torque[j] = tau_empty[j] + Payload_Alpha * (tau_full[j] - tau_empty[j]);
+            for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+            {
+                Dynamics_Torque[j] = tau_empty[j] + Payload_Alpha * (tau_full[j] - tau_empty[j]);
+            }
         }
     }
 }
@@ -544,8 +560,10 @@ void Class_RoboticArm::Hold_Cali_Prepare_Pose()
     const float prepare_radian[3] = {Cali_Prepare_J1_Radian, Cali_Prepare_J2_Radian, Cali_Prepare_J3_Radian};
     for (uint8_t j = 0; j < 3U; ++j)
     {
-        DM_Joints[j]->Planner.Set_V_Max(Cali_Prepare_Omega);
-        DM_Joints[j]->Control_Position(prepare_radian[j], Control_Period_S, Gravity_Torque[j]);
+        Class_Joint_DM_Motor *joint = DM_Joints[j];
+        joint->Planner.Set_V_Max(Cali_Prepare_Omega);
+        joint->Planner.Step(prepare_radian[j], Control_Period_S);
+        joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(), Dynamics_Torque[j]);
     }
 }
 
@@ -609,8 +627,8 @@ void Class_RoboticArm::Update_Calibration_FSM()
         {
             Hold_Cali_Prepare_Pose();
 
-            J4_Roll_2325.Step_Calibration(Control_Period_Ms, Gravity_Torque[RoboticArm_Joint_J4]);
-            J5_Pitch_2325.Step_Calibration(Control_Period_Ms, Gravity_Torque[RoboticArm_Joint_J5]);
+            J4_Roll_2325.Step_Calibration(Control_Period_Ms, Dynamics_Torque[RoboticArm_Joint_J4]);
+            J5_Pitch_2325.Step_Calibration(Control_Period_Ms, Dynamics_Torque[RoboticArm_Joint_J5]);
 
             const Enum_Joint_S2325_Cali_Status j4_status = J4_Roll_2325.Get_Calibration_Status();
             const Enum_Joint_S2325_Cali_Status j5_status = J5_Pitch_2325.Get_Calibration_Status();
@@ -656,9 +674,10 @@ void Class_RoboticArm::Update_Calibration_FSM()
     }
 }
 
-// 位置控制模式，各关节通过内置轨迹规划器跟踪目标角
+// 位置控制模式，各关节先同步步进轨迹规划器，再以当拍 (qd, qdd) 更新完整逆动力学前馈后下发 MIT 控制
 void Class_RoboticArm::Control_Position()
 {
+    bool active[DM_Joint_Count] = {};
     for (uint8_t j = 0; j < DM_Joint_Count; ++j)
     {
         if ((j == RoboticArm_Joint_J4 && !J4_Roll_2325.Is_Calibrated()) ||
@@ -674,7 +693,19 @@ void Class_RoboticArm::Control_Position()
             Target_Joint_Radian[j] = Now_Joint_Radian[j];
             joint->Reset_Planner();
         }
-        joint->Control_Position(Target_Joint_Radian[j], Control_Period_S, Gravity_Torque[j]);
+        joint->Planner.Step(Target_Joint_Radian[j], Control_Period_S);
+        active[j] = true;
+    }
+
+    Update_Dynamics_Torque();
+
+    for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+    {
+        if (active[j])
+        {
+            Class_Joint_DM_Motor *joint = DM_Joints[j];
+            joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(), Dynamics_Torque[j]);
+        }
     }
     Gripper.Control_Position();
 }
@@ -693,7 +724,7 @@ void Class_RoboticArm::Control_Freedrive()
 
         // 实时锁存当前关节角，保证切回 POSITION 模式时无扰接管
         Target_Joint_Radian[j] = Now_Joint_Radian[j];
-        DM_Joints[j]->Control_Freedrive(Gravity_Torque[j]);
+        DM_Joints[j]->Control_Freedrive(Dynamics_Torque[j]);
     }
     Gripper.Control_Freedrive();
 }
@@ -709,9 +740,8 @@ void Class_RoboticArm::Output()
 
 void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
 {
-    // 更新各个关节的状态（角度、校准状态、正运动学）及 RNEA 重力补偿前馈
+    // 更新各个关节的状态（角度、校准状态、正运动学）
     Update_Feedback();
-    Update_Gravity_Torque();
 
     // 根据臂的工作模式对关节电机进行对应的控制和输出
 
@@ -722,21 +752,25 @@ void Class_RoboticArm::TIM_Calculate_PeriodElapsedCallback()
         // 检测校准状态，若未完成则继续执行校准 FSM；若已完成则进入当前目标控制律
         if (Calibration_FSM.Get_Now_Status_Serial() != RoboticArm_Cali_Status_DONE)
         {
+            Update_Dynamics_Torque();
             Gripper.Control_Position();
             Update_Calibration_FSM();
         }
         else if (RoboticArm_Control_Type == RoboticArm_Control_Type_POSITION)
         {
+            // Control_Position 内部先同步 Planner.Step 再调 Update_Dynamics_Torque，消除 1 拍相位差
             Control_Position();
         }
         else
         {
+            Update_Dynamics_Torque();
             Control_Freedrive();
         }
     }
     // 失能模式
     else
     {
+        Update_Dynamics_Torque();
         Disable_Controlled_Joints();
         Gripper.Disable();
         // 校准未完成时切回 DISABLE，不保留校准未完成状态，下次重新校准；已完成校准的则保留状态。

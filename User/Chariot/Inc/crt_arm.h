@@ -109,7 +109,7 @@ public:
     // 以下为轻量包装函数，用于收拢单轴规划、MIT 参数设置与清零失能操作，避免上层控制函数过于冗长、提高可读性
     void Reset_Planner();
     void Disable();
-    void Control_Position(float target_joint_rad, float dt_s, float ff_torque = 0.0f);
+    void Control_Position(float pos_rad, float vel_rad_s, float ff_torque = 0.0f);
     void Control_Freedrive(float ff_torque = 0.0f);
 
     virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
@@ -230,7 +230,7 @@ private:
     static constexpr uint8_t DM_Joint_Count = RoboticArm_Joint_J6;
 
     void Update_Feedback();
-    void Update_Gravity_Torque();
+    void Update_Dynamics_Torque();
     void Disable_Controlled_Joints();
     void Hold_Cali_Prepare_Pose();
     void Update_Calibration_FSM();
@@ -251,10 +251,10 @@ private:
     Enum_RoboticArm_Control_Type RoboticArm_Control_Type = RoboticArm_Control_Type_DISABLE;
     // 机械臂整体初始化状态（J4/J5 均校准完成后置 true）
     bool RoboticArm_Initialized = false;
-    // 末端 TCP 负载开关、0.25s 平滑混合系数与实时重力补偿前馈力矩（Nm）
+    // 末端 TCP 负载开关、0.25s 平滑混合系数与实时完整逆动力学前馈力矩（Nm）
     bool TCP_Payload_Enabled = false;
     float Payload_Alpha = 0.0f;
-    float Gravity_Torque[DM_Joint_Count] = {0};
+    float Dynamics_Torque[DM_Joint_Count] = {0};
     // 校准前置阶段锁存的 J1 角度（不覆写外部 Target_Joint_Radian）
     float Cali_Prepare_J1_Radian = 0.0f;
 
