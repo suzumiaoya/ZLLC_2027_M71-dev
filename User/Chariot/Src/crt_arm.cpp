@@ -328,11 +328,13 @@ void Class_RoboticArm::Init()
     J2_Pitch_8009P.Init(&hfdcan1, DM_Motor_ID_0x02, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 20.0f, 12.5f,
                         0.0f, 1.7279f, 1.0f);
     J2_Pitch_8009P.Init_MIT(30.0f, 4.5f, 4.5f / 4.0f);
+    J2_Pitch_8009P.Set_Gravity_Comp_Gain(1.15f);
     J2_Pitch_8009P.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J3_Pitch_4340.Init(&hfdcan1, DM_Motor_ID_0x03, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 25.0f, 12.5f,
                        -3.1416f, 0.0f, 1.0f);
     J3_Pitch_4340.Init_MIT(45.0f, 5.0f, 5.0f / 5.0f);
+    J3_Pitch_4340.Set_Gravity_Comp_Gain(1.25f);
     J3_Pitch_4340.Init_Planner(1.5f, 5.0f, 70.0f, 8.0f);
 
     // J4 S2325 驱动器内置 GR 锁死为 19.2032，机械实际减速比为 25，用 Motor_To_Joint_Scale 补齐差值。

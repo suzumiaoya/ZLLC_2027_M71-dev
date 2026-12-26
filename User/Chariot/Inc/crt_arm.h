@@ -105,6 +105,7 @@ public:
     void Set_Kp_Pos(float kp_pos) { Kp_Pos = kp_pos; }
     void Set_Kd_Pos(float kd_pos) { Kd_Pos = kd_pos; }
     void Set_Kd_Freedrive(float kd_freedrive) { Kd_Freedrive = kd_freedrive; }
+    void Set_Gravity_Comp_Gain(float gain) { Gravity_Comp_Gain = gain; }
 
     // 以下为轻量包装函数，用于收拢单轴规划、MIT 参数设置与清零失能操作，避免上层控制函数过于冗长、提高可读性
     void Reset_Planner();
@@ -119,6 +120,7 @@ public:
     float Get_Kp_Pos() const { return Kp_Pos; }
     float Get_Kd_Pos() const { return Kd_Pos; }
     float Get_Kd_Freedrive() const { return Kd_Freedrive; }
+    float Get_Gravity_Comp_Gain() const { return Gravity_Comp_Gain; }
 
 protected:
     float Joint_Min_Radian = 0.0f;
