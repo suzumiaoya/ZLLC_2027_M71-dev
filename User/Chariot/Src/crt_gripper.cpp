@@ -385,6 +385,7 @@ void Class_Gripper::Disable_Motors_Output()
     DJI_Motor_Clamp.Set_Out(0.0f);
 
     Roll_MIT.Now_Roll_Ctrl_Torque = 0.0f;
+    Roll_MIT.Now_Roll_Friction_Torque = 0.0f;
     Roll_MIT.Now_Clamp_Decouple_Torque = 0.0f;
     Roll_MIT.Now_DM_Cmd_Torque = 0.0f;
 }
@@ -500,6 +501,7 @@ void Class_Gripper::Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_stat
     const float clamp_decouple_torque = Roll_MIT.Clamp_Decouple_Gain * (clamp_base_current / M2006_TORQUE_TO_CURRENT);
 
     float roll_ctrl_torque = 0.0f;
+    float roll_friction_torque = 0.0f;
     float target_dm_omega = 0.0f;
     float active_dm_kd = Roll_MIT.DM_Kd;
 
@@ -529,12 +531,21 @@ void Class_Gripper::Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_stat
             Roll_Planner.Step(q_cmd, Gripper_Control_Period_S);
 
             const float roll_err = Roll_Planner.Get_Position() - Now_Roll_Total_Radian;
-            roll_ctrl_torque = Roll_MIT.Roll_Kp * roll_err;
+            const float roll_vel_ref = Roll_Planner.Get_Velocity();
+            if (Roll_MIT.Roll_Friction_Enable &&
+                (Roll_MIT.Roll_Coulomb_Torque > 0.0f || Roll_MIT.Roll_Viscous_Coeff > 0.0f))
+            {
+                const float v_s = (Roll_MIT.Roll_Friction_Smooth_Omega > 1e-3f) ? Roll_MIT.Roll_Friction_Smooth_Omega : 1e-3f;
+                roll_friction_torque = Roll_MIT.Roll_Coulomb_Torque * tanhf(roll_vel_ref / v_s) +
+                                       Roll_MIT.Roll_Viscous_Coeff * roll_vel_ref;
+            }
+            roll_ctrl_torque = Roll_MIT.Roll_Kp * roll_err + roll_friction_torque;
             Math_Constrain(&roll_ctrl_torque, -Roll_MIT.Roll_Max_Torque, Roll_MIT.Roll_Max_Torque);
 
             Update_Roll_Stall_Yield(delta_roll, roll_ctrl_torque, Roll_MIT.Roll_Max_Torque, Gripper_Control_Period_Ms);
             if (Roll_MIT.Stall_Yield_Triggered)
             {
+                roll_friction_torque = 0.0f;
                 roll_ctrl_torque = Roll_MIT.Roll_Kp * (Roll_Planner.Get_Position() - Now_Roll_Total_Radian);
                 Math_Constrain(&roll_ctrl_torque, -Roll_MIT.Roll_Max_Torque, Roll_MIT.Roll_Max_Torque);
             }
@@ -560,6 +571,7 @@ void Class_Gripper::Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_stat
     Math_Constrain(&active_dm_kd, 0.0f, 5.0f);
 
     Roll_MIT.Now_Roll_Ctrl_Torque = roll_ctrl_torque;
+    Roll_MIT.Now_Roll_Friction_Torque = roll_friction_torque;
     Roll_MIT.Now_Clamp_Decouple_Torque = clamp_decouple_torque;
     Roll_MIT.Now_DM_Cmd_Torque = dm_torque;
 

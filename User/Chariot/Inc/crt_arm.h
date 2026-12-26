@@ -83,19 +83,32 @@ struct Struct_Joint_S2325_Cali {
 };
 
 /**
+ * @brief 单轴参考速度平滑摩擦前馈参数（关节侧单位，公开便于 Watch 在线调试）
+ *
+ */
+struct Struct_Joint_Friction_Param {
+    float Coulomb_Torque = 0.0f;  // 参考速度库仑摩擦前馈幅值（建议取实测的 75%），Nm
+    float Viscous_Coeff = 0.0f;   // 粘性阻尼摩擦前馈系数，Nm·s/rad
+    float Smooth_Omega = 0.05f;   // tanh 平滑过渡角速度，rad/s
+    bool Enable = true;           // 摩擦前馈总开关
+};
+
+/**
  * @brief Specialized, 机械臂通用达妙单电机关节基类（关节换算/限位 + 内置 MIT 增益与轨迹规划器）
  *
  */
 class Class_Joint_DM_Motor : public Class_DM_Motor
 {
 public:
-    // 单轴在线位置规划器（公开便于 Watch 调试与更新最大速度）
+    // 单轴在线位置规划器与摩擦前馈参数（公开便于 Watch 调试与更新）
     Class_Pos_Planner Planner;
+    Struct_Joint_Friction_Param Friction;
 
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
               float __Omega_Max, float __Torque_Max, float __Angle_Max,
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale);
     void Init_MIT(float kp_pos, float kd_pos, float kd_freedrive = 0.0f);
+    void Init_Friction(float coulomb_torque, float viscous_coeff = 0.0f, float smooth_omega = 0.05f, bool enable = true);
     void Init_Planner(float v_max, float a_max, float j_max, float kp_pos);
     void TIM_Process_PeriodElapsedCallback() override;
 
@@ -110,6 +123,7 @@ public:
     // 以下为轻量包装函数，用于收拢单轴规划、MIT 参数设置与清零失能操作，避免上层控制函数过于冗长、提高可读性
     void Reset_Planner();
     void Disable();
+    float Compute_Friction_Torque(float ref_vel_rad_s) const;
     void Control_Position(float pos_rad, float vel_rad_s, float ff_torque = 0.0f);
     void Control_Freedrive(float ff_torque = 0.0f);
 

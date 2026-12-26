@@ -65,7 +65,12 @@ struct Struct_Gripper_MIT_Param
     float Roll_Hold_Kp = 18.0f;              // OPENING 壳体锁止刚度（Nm/rad）
     float Roll_Max_Torque = 2.0f;
     float Roll_Hold_Max_Torque = 3.0f;
-    float Clamp_Decouple_Gain = 1.0f;
+    float Clamp_Decouple_Gain = 1.10f;
+    // Roll 轴参考速度平滑摩擦前馈（输出轴侧 Nm、Nm·s/rad、rad/s，取实测 0.30 Nm 的 75%）
+    bool Roll_Friction_Enable = true;
+    float Roll_Coulomb_Torque = 0.22f;
+    float Roll_Viscous_Coeff = 0.0f;
+    float Roll_Friction_Smooth_Omega = 0.05f;
     // 增量旋转时夹爪 Roll 目标相对当前角的最大超前量（取 PI * 0.8 在 ±π 优弧边界前留 20% 余量，防优弧反转）
     float Roll_Max_Lead_Radian = PI * 0.8f;
 
@@ -89,6 +94,7 @@ struct Struct_Gripper_MIT_Param
     uint16_t Stall_Timer_Ms = 0U;
     bool Stall_Yield_Triggered = false;
     float Now_Roll_Ctrl_Torque = 0.0f;
+    float Now_Roll_Friction_Torque = 0.0f;
     float Now_Clamp_Decouple_Torque = 0.0f;
     float Now_DM_Cmd_Torque = 0.0f;
 };

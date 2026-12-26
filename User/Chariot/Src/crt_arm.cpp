@@ -55,6 +55,24 @@ void Class_Joint_DM_Motor::Init_MIT(float kp_pos, float kd_pos, float kd_freedri
     Kd_Freedrive = kd_freedrive;
 }
 
+void Class_Joint_DM_Motor::Init_Friction(float coulomb_torque, float viscous_coeff, float smooth_omega, bool enable)
+{
+    Friction.Coulomb_Torque = (coulomb_torque > 0.0f) ? coulomb_torque : 0.0f;
+    Friction.Viscous_Coeff = (viscous_coeff > 0.0f) ? viscous_coeff : 0.0f;
+    Friction.Smooth_Omega = (smooth_omega > 1e-3f) ? smooth_omega : 1e-3f;
+    Friction.Enable = enable;
+}
+
+float Class_Joint_DM_Motor::Compute_Friction_Torque(float ref_vel_rad_s) const
+{
+    if (!Friction.Enable || (Friction.Coulomb_Torque <= 0.0f && Friction.Viscous_Coeff <= 0.0f))
+    {
+        return 0.0f;
+    }
+    const float v_s = (Friction.Smooth_Omega > 1e-3f) ? Friction.Smooth_Omega : 1e-3f;
+    return Friction.Coulomb_Torque * tanhf(ref_vel_rad_s / v_s) + Friction.Viscous_Coeff * ref_vel_rad_s;
+}
+
 void Class_Joint_DM_Motor::Init_Planner(float v_max, float a_max, float j_max, float kp_pos)
 {
     Planner.Init(v_max, a_max, j_max, kp_pos, Joint_Min_Radian, Joint_Max_Radian, true);
@@ -101,7 +119,8 @@ void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, floa
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(pos_rad);
     Set_Joint_Target_Omega(vel_rad_s);
-    Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain);
+    const float friction_ff = Compute_Friction_Torque(vel_rad_s);
+    Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain + friction_ff);
     Set_MIT_K_P(Kp_Pos);
     Set_MIT_K_D(Kd_Pos);
 }
@@ -323,29 +342,34 @@ void Class_RoboticArm::Init()
     J1_Yaw_4340.Init(&hfdcan1, DM_Motor_ID_0x01, DM_Motor_Control_Method_MIT_POSITION, 10.0f, 9.0f, 12.5f,
                      -0.78539f, 1.5708f, -1.0f / 2.0f);
     J1_Yaw_4340.Init_MIT(12.0f, 1.6f, 1.6f / 5.0f);
+    J1_Yaw_4340.Init_Friction(2.39f, 0.84f, 0.05f);
     J1_Yaw_4340.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J2_Pitch_8009P.Init(&hfdcan1, DM_Motor_ID_0x02, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 20.0f, 12.5f,
                         0.0f, 1.7279f, 1.0f);
     J2_Pitch_8009P.Init_MIT(30.0f, 4.5f, 4.5f / 4.0f);
     J2_Pitch_8009P.Set_Gravity_Comp_Gain(1.15f);
+    J2_Pitch_8009P.Init_Friction(0.37f, 0.0f, 0.05f);
     J2_Pitch_8009P.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J3_Pitch_4340.Init(&hfdcan1, DM_Motor_ID_0x03, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 25.0f, 12.5f,
                        -3.1416f, 0.0f, 1.0f);
     J3_Pitch_4340.Init_MIT(45.0f, 5.0f, 5.0f / 5.0f);
     J3_Pitch_4340.Set_Gravity_Comp_Gain(1.25f);
+    J3_Pitch_4340.Init_Friction(0.75f, 0.0f, 0.05f);
     J3_Pitch_4340.Init_Planner(1.5f, 5.0f, 70.0f, 8.0f);
 
     // J4 S2325 驱动器内置 GR 锁死为 19.2032，机械实际减速比为 25，用 Motor_To_Joint_Scale 补齐差值。
     J4_Roll_2325.Init(&hfdcan1, DM_Motor_ID_0x04, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 10.0f, 12.5f,
                       -2.618f, 2.618f, 1.0f, Cali_J4_Timeout_Ms);
     J4_Roll_2325.Init_MIT(6.0f, 0.4f, 0.4f / 5.0f);
+    J4_Roll_2325.Init_Friction(0.075f, 0.0f, 0.05f);
     J4_Roll_2325.Init_Planner(2.5f, 8.0f, 110.0f, 10.0f);
 
     J5_Pitch_2325.Init(&hfdcan1, DM_Motor_ID_0x05, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 10.0f, 12.5f,
                        -1.5708f, 1.5708f, 1.0f, Cali_J5_Timeout_Ms);
     J5_Pitch_2325.Init_MIT(20.0f, 0.3f, 0.3f / 5.0f);
+    J5_Pitch_2325.Init_Friction(0.16f, 0.0f, 0.05f);
     J5_Pitch_2325.Init_Planner(2.5f, 8.0f, 110.0f, 10.0f);
 
     Gripper.Init(1.0f, 90.0f * DEG_TO_RAD);
