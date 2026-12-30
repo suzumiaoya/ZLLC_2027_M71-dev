@@ -137,8 +137,8 @@ void Class_Gripper::Init()
 {
     // DM3507 切为 MIT 控制模式（发送 0x06，反馈 0x16，推荐上位机 CTRL_MODE=MIT, VMAX=20, TMAX=5, PMAX=3.1415）
     DM_Motor_Rotary.Init(&hfdcan1, DM_Motor_ID_0x06, DM_Motor_Control_Method_MIT_OMEGA, 20.0f, 5.0f, 3.1415f);
-    // M2006 与所有关节共线于 FDCAN1（发送 0x200 槽位 4，反馈 0x204，减速比 36），使用原生 C610 驱动直接写电流缓存
-    DJI_Motor_Clamp.Init(&hfdcan1, DJI_Motor_ID_0x204, DJI_Motor_Control_Method_TORQUE, 36.0f, 10000.0f);
+    // M2006 与所有关节共线于 FDCAN1（发送 0x1FF 槽位 3，反馈 0x207，减速比 36），使用原生 C610 驱动直接写电流缓存
+    DJI_Motor_Clamp.Init(&hfdcan1, DJI_Motor_ID_0x207, DJI_Motor_Control_Method_TORQUE, 36.0f, 10000.0f);
     DJI_Motor_Clamp.Set_Out(0.0f);
 
     Clamp_Param = Struct_Gripper_Clamp_Param{};
