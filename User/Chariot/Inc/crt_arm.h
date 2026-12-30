@@ -124,8 +124,8 @@ public:
     void Reset_Planner();
     void Disable();
     float Compute_Friction_Torque(float ref_vel_rad_s) const;
-    void Control_Position(float pos_rad, float vel_rad_s, float ff_torque = 0.0f);
-    void Control_Freedrive(float ff_torque = 0.0f);
+    void Control_Position(float pos_rad, float vel_rad_s, float gravity_torque = 0.0f, float dynamic_torque = 0.0f);
+    void Control_Freedrive(float gravity_torque = 0.0f);
 
     virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
     float Get_Joint_Omega() { return Motor_To_Joint_Scale * Get_Now_Omega(); }
@@ -267,10 +267,10 @@ private:
     Enum_RoboticArm_Control_Type RoboticArm_Control_Type = RoboticArm_Control_Type_DISABLE;
     // 机械臂整体初始化状态（J4/J5 均校准完成后置 true）
     bool RoboticArm_Initialized = false;
-    // 末端 TCP 负载开关、0.25s 平滑混合系数与实时完整逆动力学前馈力矩（Nm）
+    // 末端 TCP 负载开关、0.25s 平滑混合系数与分项逆动力学前馈力矩（Nm，Watch 一次查看四项）
     bool TCP_Payload_Enabled = false;
     float Payload_Alpha = 0.0f;
-    float Dynamics_Torque[DM_Joint_Count] = {0};
+    Struct_URDF_Dynamics_Result Dynamics_Torque = {};
     // 校准前置阶段锁存的 J1 角度（不覆写外部 Target_Joint_Radian）
     float Cali_Prepare_J1_Radian = 0.0f;
 

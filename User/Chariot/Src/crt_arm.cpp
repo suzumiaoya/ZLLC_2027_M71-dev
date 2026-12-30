@@ -114,24 +114,24 @@ void Class_Joint_DM_Motor::Disable()
     Set_Target_Torque(0.0f);
 }
 
-void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, float ff_torque)
+void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, float gravity_torque, float dynamic_torque)
 {
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(pos_rad);
     Set_Joint_Target_Omega(vel_rad_s);
     const float friction_ff = Compute_Friction_Torque(vel_rad_s);
-    Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain + friction_ff);
+    Set_Joint_Target_Torque(gravity_torque * Gravity_Comp_Gain + dynamic_torque + friction_ff);
     Set_MIT_K_P(Kp_Pos);
     Set_MIT_K_D(Kd_Pos);
 }
 
-void Class_Joint_DM_Motor::Control_Freedrive(float ff_torque)
+void Class_Joint_DM_Motor::Control_Freedrive(float gravity_torque)
 {
     Reset_Planner();
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(Get_Joint_Radian());
     Set_Joint_Target_Omega(0.0f);
-    Set_Joint_Target_Torque(ff_torque * Gravity_Comp_Gain);
+    Set_Joint_Target_Torque(gravity_torque * Gravity_Comp_Gain);
     Set_MIT_K_P(0.0f);
     Set_MIT_K_D(Kd_Freedrive);
 }
@@ -348,14 +348,12 @@ void Class_RoboticArm::Init()
     J2_Pitch_8009P.Init(&hfdcan1, DM_Motor_ID_0x02, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 20.0f, 12.5f,
                         0.0f, 1.7279f, 1.0f);
     J2_Pitch_8009P.Init_MIT(30.0f, 4.5f, 4.5f / 4.0f);
-    J2_Pitch_8009P.Set_Gravity_Comp_Gain(1.15f);
     J2_Pitch_8009P.Init_Friction(0.37f, 0.0f, 0.05f);
     J2_Pitch_8009P.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J3_Pitch_4340.Init(&hfdcan1, DM_Motor_ID_0x03, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 25.0f, 12.5f,
                        -3.1416f, 0.0f, 1.0f);
     J3_Pitch_4340.Init_MIT(45.0f, 5.0f, 5.0f / 5.0f);
-    J3_Pitch_4340.Set_Gravity_Comp_Gain(1.25f);
     J3_Pitch_4340.Init_Friction(0.75f, 0.0f, 0.05f);
     J3_Pitch_4340.Init_Planner(1.5f, 5.0f, 70.0f, 8.0f);
 
@@ -380,8 +378,8 @@ void Class_RoboticArm::Init()
     for (uint8_t joint = 0; joint < DM_Joint_Count; ++joint)
     {
         Target_Joint_Omega[joint] = DM_Joints[joint]->Planner.Get_V_Max();
-        Dynamics_Torque[joint] = 0.0f;
     }
+    Dynamics_Torque = {};
     Target_Joint_Omega[RoboticArm_Joint_J6] = Default_Gripper_Joint_Omega;
     Gripper.Set_Joint_Target_Omega(Default_Gripper_Joint_Omega);
 
@@ -537,37 +535,31 @@ void Class_RoboticArm::Update_Dynamics_Torque()
     const float *qd_ptr = use_planner_deriv ? qd_rnea : nullptr;
     const float *qdd_ptr = use_planner_deriv ? qdd_rnea : nullptr;
 
-    float tau_empty[RoboticArm_URDF_DOF] = {};
-    float tau_full[RoboticArm_URDF_DOF] = {};
     if (Payload_Alpha <= 0.0f)
     {
-        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_empty, Empty_Gripper_End_Joint_Idx))
-        {
-            for (uint8_t j = 0; j < DM_Joint_Count; ++j)
-            {
-                Dynamics_Torque[j] = tau_empty[j];
-            }
-        }
+        Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, &Dynamics_Torque, Empty_Gripper_End_Joint_Idx);
     }
     else if (Payload_Alpha >= 1.0f)
     {
-        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_full, URDF_JOINT_END))
-        {
-            for (uint8_t j = 0; j < DM_Joint_Count; ++j)
-            {
-                Dynamics_Torque[j] = tau_full[j];
-            }
-        }
+        Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, &Dynamics_Torque, URDF_JOINT_END);
     }
     else
     {
-        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_empty, Empty_Gripper_End_Joint_Idx) &&
-            Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, tau_full, URDF_JOINT_END))
+        Struct_URDF_Dynamics_Result res_empty = {};
+        Struct_URDF_Dynamics_Result res_full = {};
+        if (Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, &res_empty, Empty_Gripper_End_Joint_Idx) &&
+            Dynamics.RNEA(q_rnea, qd_ptr, qdd_ptr, &res_full, URDF_JOINT_END))
         {
-            for (uint8_t j = 0; j < DM_Joint_Count; ++j)
+            Struct_URDF_Dynamics_Result blended = {};
+            const uint8_t dof = Dynamics.Get_DOF();
+            for (uint8_t j = 0U; j < dof; ++j)
             {
-                Dynamics_Torque[j] = tau_empty[j] + Payload_Alpha * (tau_full[j] - tau_empty[j]);
+                blended.gravity[j] = res_empty.gravity[j] + Payload_Alpha * (res_full.gravity[j] - res_empty.gravity[j]);
+                blended.coriolis[j] = res_empty.coriolis[j] + Payload_Alpha * (res_full.coriolis[j] - res_empty.coriolis[j]);
+                blended.inertial[j] = res_empty.inertial[j] + Payload_Alpha * (res_full.inertial[j] - res_empty.inertial[j]);
+                blended.total[j] = blended.gravity[j] + blended.coriolis[j] + blended.inertial[j];
             }
+            Dynamics_Torque = blended;
         }
     }
 }
@@ -589,7 +581,8 @@ void Class_RoboticArm::Hold_Cali_Prepare_Pose()
         Class_Joint_DM_Motor *joint = DM_Joints[j];
         joint->Planner.Set_V_Max(Cali_Prepare_Omega);
         joint->Planner.Step(prepare_radian[j], Control_Period_S);
-        joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(), Dynamics_Torque[j]);
+        joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(),
+                                Dynamics_Torque.gravity[j]);
     }
 }
 
@@ -653,8 +646,8 @@ void Class_RoboticArm::Update_Calibration_FSM()
         {
             Hold_Cali_Prepare_Pose();
 
-            J4_Roll_2325.Step_Calibration(Control_Period_Ms, Dynamics_Torque[RoboticArm_Joint_J4]);
-            J5_Pitch_2325.Step_Calibration(Control_Period_Ms, Dynamics_Torque[RoboticArm_Joint_J5]);
+            J4_Roll_2325.Step_Calibration(Control_Period_Ms, Dynamics_Torque.gravity[RoboticArm_Joint_J4]);
+            J5_Pitch_2325.Step_Calibration(Control_Period_Ms, Dynamics_Torque.gravity[RoboticArm_Joint_J5]);
 
             const Enum_Joint_S2325_Cali_Status j4_status = J4_Roll_2325.Get_Calibration_Status();
             const Enum_Joint_S2325_Cali_Status j5_status = J5_Pitch_2325.Get_Calibration_Status();
@@ -730,7 +723,9 @@ void Class_RoboticArm::Control_Position()
         if (active[j])
         {
             Class_Joint_DM_Motor *joint = DM_Joints[j];
-            joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(), Dynamics_Torque[j]);
+            joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(),
+                                    Dynamics_Torque.gravity[j],
+                                    Dynamics_Torque.coriolis[j] + Dynamics_Torque.inertial[j]);
         }
     }
     Gripper.Control_Position();
@@ -750,7 +745,7 @@ void Class_RoboticArm::Control_Freedrive()
 
         // 实时锁存当前关节角，保证切回 POSITION 模式时无扰接管
         Target_Joint_Radian[j] = Now_Joint_Radian[j];
-        DM_Joints[j]->Control_Freedrive(Dynamics_Torque[j]);
+        DM_Joints[j]->Control_Freedrive(Dynamics_Torque.gravity[j]);
     }
     Gripper.Control_Freedrive();
 }
