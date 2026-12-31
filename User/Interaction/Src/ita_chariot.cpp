@@ -1658,21 +1658,18 @@ void Class_Chariot::Control_RoboticArm()
     // SWD 控制夹爪张合：上拨闭合，下拨张开
     Enum_Gripper_Clamp_Command clamp_cmd =
         (FS_I6X.Get_SWD() == FS_Switch_Status_DOWN) ? Gripper_Clamp_Command_OPEN : Gripper_Clamp_Command_CLOSE;
-    Test_Arm.Gripper.Set_Gripper_Clamp_Command(clamp_cmd);
+    Test_Arm.Set_Gripper_Clamp_Command(clamp_cmd);
 
-    // SWC 切换沿：夹爪处于 ERROR 时尝试清错恢复
+    // SWC 切换沿：夹爪处于 ERROR 时尝试清错恢复（内部已自带非 ERROR 短路返回）
     Enum_FS_Switch_Status now_swc = FS_I6X.Get_SWC();
     if (Pre_SWC_Initialized && now_swc != Pre_SWC)
     {
-        if (Test_Arm.Gripper.Get_Gripper_Control_Type() == Gripper_Control_Type_ERROR)
-        {
-            Test_Arm.Gripper.Try_Recover_From_Error();
-        }
+        Test_Arm.Gripper.Try_Recover_From_Error();
     }
     Pre_SWC = now_swc;
     Pre_SWC_Initialized = true;
 
-    // SWC 三档分流：UP=自由拖动，MIDDLE=位置模式+示教器跟随，DOWN=位置模式原地悬停
+    // SWC 三档分流：UP=自由拖动，MIDDLE=位置模式+示教器跟随，DOWN=位置模式原地悬停+左摇杆 Left_X 测试夹爪 Roll
     switch (now_swc)
     {
         case FS_Switch_Status_UP:
@@ -1735,7 +1732,7 @@ void Class_Chariot::Control_RoboticArm()
         case FS_Switch_Status_DOWN:
         default:
         {
-            // 不接入摇杆控制：切出示教时锁存当前角，维持 POSITION 原地悬停
+            // 切出示教时锁存当前角，维持 J1~J5 原地悬停，并接入左摇杆 Left_X 测试夹爪 Roll 旋转
             Test_Arm.Set_RoboticArm_Control_Type(RoboticArm_Control_Type_POSITION);
             if (Arm_Teach_Active)
             {
@@ -1743,6 +1740,13 @@ void Class_Chariot::Control_RoboticArm()
                 Arm_Teach_Active = false;
             }
             Teach_Pendant.Clear_Pending_J5_Delta();
+
+            float left_x = Rocker_Dead_Zone_Map(FS_I6X.Get_Left_X());
+            if (left_x != 0.0f)
+            {
+                Test_Arm.Set_Target_Joint_Radian_Delta(RoboticArm_Joint_J6,
+                    left_x * Arm_Gripper_Test_Max_Omega * Arm_Control_Period);
+            }
             break;
         }
     }
@@ -1837,8 +1841,7 @@ void Class_Chariot::TIM50ms_Alive_PeriodElapsedCallback()
     Booster.Motor_Friction_Left.TIM_Alive_PeriodElapsedCallback();
     Booster.Motor_Friction_Right.TIM_Alive_PeriodElapsedCallback();
 #elif defined(ROBOTIC_ARM)
-    // 达妙电机的 50ms 存活检测与使能/失能帧发送由 RoboticArm_CAN1_Tx_PeriodElapsedCallback() 错峰调度
-    Test_Arm.Gripper.DJI_Motor_Clamp.TIM_Alive_PeriodElapsedCallback();
+    // 机械臂全部关节与夹爪电机的 50ms 存活检测统一由 RoboticArm_CAN1_Tx_PeriodElapsedCallback() 调度
     FS_I6X.TIM1msMod50_Alive_PeriodElapsedCallback();
     Teach_Pendant.TIM1msMod50_Alive_PeriodElapsedCallback();
 #endif

@@ -455,6 +455,10 @@ protected:
 
         void Transform_Mouse_Axis();
     #elif defined(ROBOTIC_ARM)
+        // 机械臂交互控制周期（2ms 固定调度）
+        float Arm_Control_Period = 0.002f;
+        // SWC 下拨测试夹爪时左摇杆 Left_X 满杆对应的 J6 旋转角速度（rad/s，反向直接改符号）
+        float Arm_Gripper_Test_Max_Omega = 2.0f;
         // 示教器到主臂的关节方向与零偏映射（示教器 J0~J4 -> 主臂 J1~J5，J5 增量 -> 主臂 J6）
         float Arm_Teach_Joint_Sign[RoboticArm_Joint_NUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
         float Arm_Teach_Joint_Offset[TEACH_PENDANT_ABS_JOINT_COUNT] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};

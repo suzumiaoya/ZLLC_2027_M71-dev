@@ -1,6 +1,7 @@
 #ifndef CRT_ARM_H
 #define CRT_ARM_H
 
+#include "alg_dob.h"
 #include "alg_fsm.h"
 #include "alg_traj_planner.h"
 #include "alg_urdf_dynamics.h"
@@ -83,19 +84,35 @@ struct Struct_Joint_S2325_Cali {
 };
 
 /**
+ * @brief 单轴参考速度平滑摩擦前馈参数（关节侧单位，公开便于 Watch 在线调试）
+ *
+ */
+struct Struct_Joint_Friction_Param {
+    float Coulomb_Torque = 0.0f;  // 参考速度库仑摩擦前馈幅值（建议取实测的 75%），Nm
+    float Viscous_Coeff = 0.0f;   // 粘性阻尼摩擦前馈系数，Nm·s/rad
+    float Smooth_Omega = 0.05f;   // tanh 平滑过渡角速度，rad/s
+    bool Enable = true;           // 摩擦前馈总开关
+};
+
+/**
  * @brief Specialized, 机械臂通用达妙单电机关节基类（关节换算/限位 + 内置 MIT 增益与轨迹规划器）
  *
  */
 class Class_Joint_DM_Motor : public Class_DM_Motor
 {
 public:
-    // 单轴在线位置规划器（公开便于 Watch 调试与更新最大速度）
+    // 单轴在线位置规划器、摩擦前馈参数与动量扰动观测器（公开便于 Watch 调试与更新）
     Class_Pos_Planner Planner;
+    Struct_Joint_Friction_Param Friction;
+    Class_Momentum_DOB DOB;
 
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
               float __Omega_Max, float __Torque_Max, float __Angle_Max,
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale);
     void Init_MIT(float kp_pos, float kd_pos, float kd_freedrive = 0.0f);
+    void Init_Friction(float coulomb_torque, float viscous_coeff = 0.0f, float smooth_omega = 0.05f, bool enable = true);
+    void Init_DOB(float omega_o, float omega_f, float nominal_inertia,
+                  float max_torque, float gain = 0.85f, bool enable = true);
     void Init_Planner(float v_max, float a_max, float j_max, float kp_pos);
     void TIM_Process_PeriodElapsedCallback() override;
 
@@ -105,12 +122,15 @@ public:
     void Set_Kp_Pos(float kp_pos) { Kp_Pos = kp_pos; }
     void Set_Kd_Pos(float kd_pos) { Kd_Pos = kd_pos; }
     void Set_Kd_Freedrive(float kd_freedrive) { Kd_Freedrive = kd_freedrive; }
+    void Set_Gravity_Comp_Gain(float gain) { Gravity_Comp_Gain = gain; }
 
     // 以下为轻量包装函数，用于收拢单轴规划、MIT 参数设置与清零失能操作，避免上层控制函数过于冗长、提高可读性
     void Reset_Planner();
     void Disable();
-    void Control_Position(float target_joint_rad, float dt_s, float ff_torque = 0.0f);
-    void Control_Freedrive(float ff_torque = 0.0f);
+    float Compute_Friction_Torque(float ref_vel_rad_s) const;
+    void Control_Position(float pos_rad, float vel_rad_s, float gravity_torque = 0.0f,
+                          float dynamic_torque = 0.0f, bool use_dob = true);
+    void Control_Freedrive(float gravity_torque = 0.0f);
 
     virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }
     float Get_Joint_Omega() { return Motor_To_Joint_Scale * Get_Now_Omega(); }
@@ -119,6 +139,7 @@ public:
     float Get_Kp_Pos() const { return Kp_Pos; }
     float Get_Kd_Pos() const { return Kd_Pos; }
     float Get_Kd_Freedrive() const { return Kd_Freedrive; }
+    float Get_Gravity_Comp_Gain() const { return Gravity_Comp_Gain; }
 
 protected:
     float Joint_Min_Radian = 0.0f;
@@ -172,6 +193,10 @@ public:
     void Init(float roll_sign = 1.0f, float zero_offset_rad = 0.0f);
     void Set_Joint_Target_Radian(float target_joint_radian, float max_joint_omega = 5.0f);
     void Set_Joint_Target_Radian_Delta(float delta_joint_radian, float max_joint_omega = 5.0f);
+    void Set_Joint_Target_Omega(float max_joint_omega);
+    void Disable();
+    void Control_Position();
+    void Control_Freedrive();
     float Get_Joint_Target_Radian() const;
     float Get_Joint_Radian() const;
     float Get_Joint_Omega() const;
@@ -208,6 +233,7 @@ public:
     void Set_RoboticArm_Control_Type(Enum_RoboticArm_Control_Type __RoboticArm_Control_Type);
     void Set_TCP_Payload_Enabled(bool enabled);
     bool Get_TCP_Payload_Enabled() const { return TCP_Payload_Enabled; }
+    void Set_Gripper_Clamp_Command(Enum_Gripper_Clamp_Command __Gripper_Clamp_Command);
     void Set_Target_Joint_Radian(Enum_RoboticArm_Joint joint, float __Target_Radian);
     void Set_Target_Joint_Radian_Delta(Enum_RoboticArm_Joint joint, float __Delta_Radian);
     void Set_Target_Joint_Omega(Enum_RoboticArm_Joint joint, float __Target_Omega);
@@ -225,7 +251,7 @@ private:
     static constexpr uint8_t DM_Joint_Count = RoboticArm_Joint_J6;
 
     void Update_Feedback();
-    void Update_Gravity_Torque();
+    void Update_Dynamics_Torque();
     void Disable_Controlled_Joints();
     void Hold_Cali_Prepare_Pose();
     void Update_Calibration_FSM();
@@ -246,10 +272,10 @@ private:
     Enum_RoboticArm_Control_Type RoboticArm_Control_Type = RoboticArm_Control_Type_DISABLE;
     // 机械臂整体初始化状态（J4/J5 均校准完成后置 true）
     bool RoboticArm_Initialized = false;
-    // 末端 TCP 负载开关、0.25s 平滑混合系数与实时重力补偿前馈力矩（Nm）
+    // 末端 TCP 负载开关、0.25s 平滑混合系数与分项逆动力学前馈力矩（Nm，Watch 一次查看四项）
     bool TCP_Payload_Enabled = false;
     float Payload_Alpha = 0.0f;
-    float Gravity_Torque[DM_Joint_Count] = {0};
+    Struct_URDF_Dynamics_Result Dynamics_Torque = {};
     // 校准前置阶段锁存的 J1 角度（不覆写外部 Target_Joint_Radian）
     float Cali_Prepare_J1_Radian = 0.0f;
 

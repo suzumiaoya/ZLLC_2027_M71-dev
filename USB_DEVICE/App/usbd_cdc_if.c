@@ -96,7 +96,12 @@ uint8_t UserRxBufferHS[APP_RX_DATA_SIZE];
 uint8_t UserTxBufferHS[APP_TX_DATA_SIZE];
 
 /* USER CODE BEGIN PRIVATE_VARIABLES */
-
+static uint8_t CDC_LineCoding[7] = {
+  0x00, 0xC2, 0x01, 0x00, /* 115200 baud */
+  0x00,                   /* 1 stop bit */
+  0x00,                   /* parity none */
+  0x08                    /* 8 data bits */
+};
 /* USER CODE END PRIVATE_VARIABLES */
 
 /**
@@ -224,11 +229,17 @@ static int8_t CDC_Control_HS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
   /* 6      | bDataBits  |   1   | Number Data bits (5, 6, 7, 8 or 16).          */
   /*******************************************************************************/
   case CDC_SET_LINE_CODING:
-
+    if (pbuf != NULL && length >= 7U)
+    {
+      memcpy(CDC_LineCoding, pbuf, 7U);
+    }
     break;
 
   case CDC_GET_LINE_CODING:
-
+    if (pbuf != NULL && length >= 7U)
+    {
+      memcpy(pbuf, CDC_LineCoding, 7U);
+    }
     break;
 
   case CDC_SET_CONTROL_LINE_STATE:
@@ -265,12 +276,20 @@ static int8_t CDC_Control_HS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_HS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 11 */
+  uint32_t rx_len = (Len != NULL) ? (*Len) : 0U;
+  uint32_t copy_len = (rx_len <= USB_BUFFER_SIZE) ? rx_len : USB_BUFFER_SIZE;
+  if (copy_len > 0U)
+  {
+    memcpy(MiniPC_USB_Manage_Object.Rx_Buffer, Buf, copy_len);
+  }
+  MiniPC_USB_Manage_Object.Rx_Buffer_Length = (uint16_t)copy_len;
+  if (MiniPC_USB_Manage_Object.Callback_Function != NULL && rx_len > 0U)
+  {
+    MiniPC_USB_Manage_Object.Callback_Function(Buf, rx_len);
+  }
+
   USBD_CDC_SetRxBuffer(&hUsbDeviceHS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceHS);
-
-  memcpy(MiniPC_USB_Manage_Object.Rx_Buffer, Buf, *Len);
-  MiniPC_USB_Manage_Object.Rx_Buffer_Length = *Len;
-  MiniPC_USB_Manage_Object.Callback_Function(Buf, *Len);
 
   return (USBD_OK);
   /* USER CODE END 11 */
@@ -287,7 +306,15 @@ uint8_t CDC_Transmit_HS(uint8_t* Buf, uint16_t Len)
 {
   uint8_t result = USBD_OK;
   /* USER CODE BEGIN 12 */
+  if (hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED)
+  {
+    return USBD_FAIL;
+  }
   USBD_CDC_HandleTypeDef *hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceHS.pClassData;
+  if (hcdc == NULL)
+  {
+    return USBD_FAIL;
+  }
   if (hcdc->TxState != 0){
     return USBD_BUSY;
   }

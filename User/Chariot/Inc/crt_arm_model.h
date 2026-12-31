@@ -2,6 +2,7 @@
  * @file crt_arm_model.h
  * @brief Auto-generated URDF model parameters from M71_predev_with_mass.urdf
  *        Chain: base_link -> TCP_Link (joint_num=7, dof=6)
+ *        Calibrated equal-density mass/inertia scales: L2 x1.28, L3~L6 x1.20, TCP x0.80 (0.40 kg)
  *
  * Usage:
  *   - Include this header anywhere to reference `extern const Struct_URDF_Model RoboticArm_URDF_Model;`
@@ -52,9 +53,9 @@ const Struct_URDF_Joint RoboticArm_URDF_Joints[RoboticArm_URDF_JOINT_NUM] = {
         {0.0f, 0.0f, 1.0f},
         0.0f,
         1.7279f,
-        0.814295135f,
+        1.04229777f,
         {0.286949538f, -3.3240542e-05f, 0.0027722045f},
-        {0.00032936684f, -3.544903e-07f, 2.387691e-05f, 0.0032517044f, -4.29905e-08f, 0.0033019397f}
+        {0.000421589555f, -4.53747584e-07f, 3.05624448e-05f, 0.00416218163f, -5.502784e-08f, 0.00422648282f}
     },
     // [2] J3 (L2 -> L3, type=revolute, q_idx=2)
     {
@@ -69,9 +70,9 @@ const Struct_URDF_Joint RoboticArm_URDF_Joints[RoboticArm_URDF_JOINT_NUM] = {
         {0.0f, 0.0f, 1.0f},
         -3.1416f,
         0.0f,
-        0.812304405f,
+        0.974765286f,
         {0.0495929539f, 0.191507423f, 0.0141280833f},
-        {0.00194112708f, -2.07353917e-08f, 7.17665900e-10f, 0.00048772888f, -1.12842684e-06f, 0.00192690996f}
+        {0.0023293525f, -2.488247e-08f, 8.6119908e-10f, 0.000585274656f, -1.35411221e-06f, 0.00231229195f}
     },
     // [3] J4 (L3 -> L4, type=revolute, q_idx=3)
     {
@@ -86,9 +87,9 @@ const Struct_URDF_Joint RoboticArm_URDF_Joints[RoboticArm_URDF_JOINT_NUM] = {
         {0.0f, 0.0f, 1.0f},
         -2.618f,
         2.618f,
-        0.384225987f,
+        0.461071184f,
         {0.00727821715f, -0.00545245034f, 0.0425828872f},
-        {0.00022728292f, -6.18353461e-08f, 6.07765529e-06f, 0.00018728242f, 2.80928544e-07f, 0.000137391548f}
+        {0.000272739504f, -7.42024153e-08f, 7.29318635e-06f, 0.000224738904f, 3.37114253e-07f, 0.000164869858f}
     },
     // [4] J5 (L4 -> L5, type=revolute, q_idx=4)
     {
@@ -103,9 +104,9 @@ const Struct_URDF_Joint RoboticArm_URDF_Joints[RoboticArm_URDF_JOINT_NUM] = {
         {0.0f, 0.0f, 1.0f},
         -1.5708f,
         1.5708f,
-        0.434683848f,
+        0.521620618f,
         {-0.00519731545f, 0.0200802112f, -0.0012058227f},
-        {0.000153158077f, -6.81580085e-08f, -3.41704757e-11f, 7.93741447e-05f, 6.49783066e-10f, 0.000112388253f}
+        {0.000183789692f, -8.17896102e-08f, -4.10045708e-11f, 9.52489736e-05f, 7.79739679e-10f, 0.000134865904f}
     },
     // [5] J6 (L5 -> L6, type=continuous, q_idx=5)
     {
@@ -120,9 +121,9 @@ const Struct_URDF_Joint RoboticArm_URDF_Joints[RoboticArm_URDF_JOINT_NUM] = {
         {0.0f, 0.0f, 1.0f},
         -6.28f,
         6.28f,
-        0.205401343f,
+        0.246481612f,
         {0.000643868889f, 2.17485535e-15f, 0.0269254561f},
-        {3.76813554e-05f, 4.31239387e-06f, -3.35849270e-21f, 0.000148074283f, -3.75237989e-13f, 0.000147805114f}
+        {4.52176265e-05f, 5.17487264e-06f, -4.03019124e-21f, 0.00017768914f, -4.50285587e-13f, 0.000177366137f}
     },
     // [6] TCP (L6 -> TCP_Link, type=fixed, q_idx=-1)
     {
@@ -137,9 +138,9 @@ const Struct_URDF_Joint RoboticArm_URDF_Joints[RoboticArm_URDF_JOINT_NUM] = {
         {0.0f, 0.0f, 0.0f},
         0.0f,
         0.0f,
-        0.50002319f,
+        0.400018552f,
         {1.97103933e-07f, 1.74323636e-06f, 0.0145582889f},
-        {0.00162675068f, 5.21909069e-09f, -2.37566739e-09f, 0.00162676276f, -1.69878735e-09f, 0.000582170392f}
+        {0.00130140054f, 4.17527255e-09f, -1.90053391e-09f, 0.00130141021f, -1.35902988e-09f, 0.000465736314f}
     }
 };
 

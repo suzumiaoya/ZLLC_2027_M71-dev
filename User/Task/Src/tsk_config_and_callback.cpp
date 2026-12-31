@@ -332,13 +332,13 @@ void RoboticArm_CAN1_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
 
         case(0x16):
         {
-            chariot.Test_Arm.Gripper.DM_Motor_Rotary_CAN_RxCpltCallback(CAN_RxMessage->Data);
+            chariot.Test_Arm.Gripper.DM_Motor_Rotary.CAN_RxCpltCallback(CAN_RxMessage->Data);
         }
         break;
 
-        case(0x204):
+        case(0x207):
         {
-            chariot.Test_Arm.Gripper.DJI_Motor_Clamp_CAN_RxCpltCallback(CAN_RxMessage->Data);
+            chariot.Test_Arm.Gripper.DJI_Motor_Clamp.CAN_RxCpltCallback(CAN_RxMessage->Data);
         }
         break;
     }
@@ -358,9 +358,10 @@ void RoboticArm_CAN3_Rx_CpltCallback(Struct_CAN_Rx_Buffer *CAN_RxMessage)
 void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
 {
     // 1ms 调度周期：50ms 一轮（mod50），任意 1ms 内 FDCAN1 最多入队 2 帧：
-    // - M2006 (0x200) 在奇数 ms（紧随 2ms 控制解算之后）发送 -> 严格 500Hz（2ms 周期）
+    // - M2006 (0x1FF) 在奇数 ms（紧随 2ms 控制解算之后）发送 -> 严格 500Hz（2ms 周期）
     // - J1~J6 控制帧每 10ms 发送 2 轮 -> 200Hz（平均 5ms 周期）
     // - J1~J6 存活检测与使能/失能帧在 slot10 = 0/5 错峰执行 -> 20Hz（50ms 周期）
+    // - M2006 (0x207) 存活检测复用 mod50 == 0 空槽位执行 -> 20Hz（50ms 周期，不发送 CAN 帧）
     static uint8_t mod50 = 0;
 
     switch (mod50 % 10U)
@@ -368,6 +369,9 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
         case 0U:
             switch (mod50)
             {
+                case 0U:
+                    chariot.Test_Arm.Gripper.DJI_Motor_Clamp.TIM_Alive_PeriodElapsedCallback();
+                    break;
                 case 10U:
                     chariot.Test_Arm.J2_Pitch_8009P.TIM_Alive_PeriodElapsedCallback();
                     break;
@@ -382,7 +386,7 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
             }
             break;
         case 1U:
-            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            CAN_Send_Data(&hfdcan1, 0x1FF, CAN1_0x1ff_Tx_Data, 8);
             chariot.Test_Arm.J1_Yaw_4340.Send_Control_Frame();
             break;
         case 2U:
@@ -390,7 +394,7 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
             chariot.Test_Arm.J3_Pitch_4340.Send_Control_Frame();
             break;
         case 3U:
-            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            CAN_Send_Data(&hfdcan1, 0x1FF, CAN1_0x1ff_Tx_Data, 8);
             chariot.Test_Arm.J4_Roll_2325.Send_Control_Frame();
             break;
         case 4U:
@@ -398,7 +402,7 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
             chariot.Test_Arm.Gripper.DM_Motor_Rotary.Send_Control_Frame();
             break;
         case 5U:
-            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            CAN_Send_Data(&hfdcan1, 0x1FF, CAN1_0x1ff_Tx_Data, 8);
             switch (mod50)
             {
                 case 5U:
@@ -419,7 +423,7 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
             chariot.Test_Arm.J2_Pitch_8009P.Send_Control_Frame();
             break;
         case 7U:
-            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            CAN_Send_Data(&hfdcan1, 0x1FF, CAN1_0x1ff_Tx_Data, 8);
             chariot.Test_Arm.J3_Pitch_4340.Send_Control_Frame();
             break;
         case 8U:
@@ -427,7 +431,7 @@ void RoboticArm_CAN1_Tx_PeriodElapsedCallback()
             chariot.Test_Arm.J5_Pitch_2325.Send_Control_Frame();
             break;
         case 9U:
-            CAN_Send_Data(&hfdcan1, 0x200, CAN1_0x200_Tx_Data, 8);
+            CAN_Send_Data(&hfdcan1, 0x1FF, CAN1_0x1ff_Tx_Data, 8);
             chariot.Test_Arm.Gripper.DM_Motor_Rotary.Send_Control_Frame();
             break;
         default:
