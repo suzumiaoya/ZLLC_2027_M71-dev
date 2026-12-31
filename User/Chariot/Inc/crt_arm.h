@@ -1,6 +1,7 @@
 #ifndef CRT_ARM_H
 #define CRT_ARM_H
 
+#include "alg_dob.h"
 #include "alg_fsm.h"
 #include "alg_traj_planner.h"
 #include "alg_urdf_dynamics.h"
@@ -100,15 +101,18 @@ struct Struct_Joint_Friction_Param {
 class Class_Joint_DM_Motor : public Class_DM_Motor
 {
 public:
-    // 单轴在线位置规划器与摩擦前馈参数（公开便于 Watch 调试与更新）
+    // 单轴在线位置规划器、摩擦前馈参数与动量扰动观测器（公开便于 Watch 调试与更新）
     Class_Pos_Planner Planner;
     Struct_Joint_Friction_Param Friction;
+    Class_Momentum_DOB DOB;
 
     void Init(FDCAN_HandleTypeDef *hcan, Enum_DM_Motor_ID __CAN_ID, Enum_DM_Motor_Control_Method __Control_Method,
               float __Omega_Max, float __Torque_Max, float __Angle_Max,
               float joint_min_rad, float joint_max_rad, float motor_to_joint_scale);
     void Init_MIT(float kp_pos, float kd_pos, float kd_freedrive = 0.0f);
     void Init_Friction(float coulomb_torque, float viscous_coeff = 0.0f, float smooth_omega = 0.05f, bool enable = true);
+    void Init_DOB(float omega_o, float omega_f, float nominal_inertia,
+                  float max_torque, float gain = 0.85f, bool enable = true);
     void Init_Planner(float v_max, float a_max, float j_max, float kp_pos);
     void TIM_Process_PeriodElapsedCallback() override;
 
@@ -124,7 +128,8 @@ public:
     void Reset_Planner();
     void Disable();
     float Compute_Friction_Torque(float ref_vel_rad_s) const;
-    void Control_Position(float pos_rad, float vel_rad_s, float gravity_torque = 0.0f, float dynamic_torque = 0.0f);
+    void Control_Position(float pos_rad, float vel_rad_s, float gravity_torque = 0.0f,
+                          float dynamic_torque = 0.0f, bool use_dob = true);
     void Control_Freedrive(float gravity_torque = 0.0f);
 
     virtual float Get_Joint_Radian() { return Motor_To_Joint_Scale * Get_Now_Angle(); }

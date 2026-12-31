@@ -14,6 +14,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 
+#include "alg_dob.h"
 #include "alg_fsm.h"
 #include "alg_traj_planner.h"
 #include "dvc_djimotor.h"
@@ -167,11 +168,12 @@ struct Struct_Gripper_Data
 class Class_Gripper
 {
 public:
-    // 成员电机、张合状态机、规划器、可调参数与运动学反馈（公开便于 CAN 分发、错峰调度及 Watch/Ozone 调试）
+    // 成员电机、张合状态机、规划器、扰动观测器、可调参数与运动学反馈（公开便于 CAN 分发、错峰调度及 Watch/Ozone 调试）
     Class_Gripper_DM_Motor DM_Motor_Rotary;
     Class_DJI_Motor_C610 DJI_Motor_Clamp;
     Class_FSM Clamp_FSM;
     Class_Pos_Planner Roll_Planner;
+    Class_Momentum_DOB Roll_DOB;
     Struct_Gripper_Clamp_Param Clamp_Param;
     Struct_Gripper_MIT_Param Roll_MIT;
     Struct_Gripper_Data Gripper_Data = {};

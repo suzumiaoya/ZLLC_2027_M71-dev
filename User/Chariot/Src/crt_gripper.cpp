@@ -145,6 +145,7 @@ void Class_Gripper::Init()
     Roll_MIT = Struct_Gripper_MIT_Param{};
     Roll_Planner.Init(Target_Roll_Omega_Radian, Roll_Planner_A_Max, Roll_Planner_J_Max,
                       Roll_Planner_Kp_Pos, -PI, PI, false);
+    Roll_DOB.Init(12.0f, 24.0f, 0.008f, 0.55f, 0.90f, true);
 
     Target_Roll_Radian = 0.0f;
     Clamp_Hold_Roll_Total_Radian = 0.0f;
@@ -256,6 +257,7 @@ void Class_Gripper::Reset_Roll_Motion_State()
     Target_Roll_Radian = Gripper_Data.Now_Roll_Radian;
     Clamp_Hold_Roll_Total_Radian = Now_Roll_Total_Radian;
     Roll_Planner.Reset(Now_Roll_Total_Radian, 0.0f, 0.0f);
+    Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, 0.0f);
     Roll_MIT.Stall_Timer_Ms = 0U;
     Roll_MIT.Stall_Yield_Triggered = false;
 }
@@ -267,6 +269,7 @@ void Class_Gripper::Restore_Roll_After_Opening()
         // 保留进入张开前锁定的 Roll 目标角，规划器从当前角无扰平滑回位
         Target_Roll_Radian = Normalize_Angle_Radian_PI_to_PI(Clamp_Hold_Roll_Total_Radian);
         Roll_Planner.Reset(Now_Roll_Total_Radian, 0.0f, 0.0f);
+        Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, 0.0f);
         Roll_MIT.Stall_Timer_Ms = 0U;
         Roll_MIT.Stall_Yield_Triggered = false;
     }
@@ -375,6 +378,7 @@ void Class_Gripper::Update_Clamp_Transition(uint32_t period_ms)
 
 void Class_Gripper::Disable_Motors_Output()
 {
+    Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, 0.0f);
     DM_Motor_Rotary.Set_DM_Control_Status(DM_Motor_Control_Status_DISABLE);
     DM_Motor_Rotary.Set_DM_Motor_Control_Method(DM_Motor_Control_Method_MIT_OMEGA);
     DM_Motor_Rotary.Set_MIT_K_P(0.0f);
@@ -515,6 +519,7 @@ void Class_Gripper::Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_stat
             Target_Roll_Radian = Gripper_Data.Now_Roll_Radian;
             Clamp_Hold_Roll_Total_Radian = Now_Roll_Total_Radian;
             Roll_Planner.Reset(Now_Roll_Total_Radian, 0.0f, 0.0f);
+            Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, 0.0f);
             Roll_MIT.Stall_Timer_Ms = 0U;
             Roll_MIT.Stall_Yield_Triggered = false;
             roll_ctrl_torque = 0.0f;
@@ -539,12 +544,27 @@ void Class_Gripper::Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_stat
                 roll_friction_torque = Roll_MIT.Roll_Coulomb_Torque * tanhf(roll_vel_ref / v_s) +
                                        Roll_MIT.Roll_Viscous_Coeff * roll_vel_ref;
             }
-            roll_ctrl_torque = Roll_MIT.Roll_Kp * roll_err + roll_friction_torque;
+            float roll_dob_torque = 0.0f;
+            if (!Roll_MIT.Stall_Yield_Triggered)
+            {
+                // DM_Kd 为电机轴阻尼，折算到 Roll 输出轴需除以 dm_to_roll_scale^2
+                const float roll_kd_equiv = Roll_MIT.DM_Kd / (dm_to_roll_scale * dm_to_roll_scale);
+                const float roll_tau_pd = Roll_MIT.Roll_Kp * roll_err +
+                                          roll_kd_equiv * (roll_vel_ref - Now_Roll_Gear_Omega_Radian);
+                roll_dob_torque = Roll_DOB.Update(roll_tau_pd, Now_Roll_Gear_Omega_Radian,
+                                                  roll_vel_ref, Gripper_Control_Period_S);
+            }
+            else
+            {
+                Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, roll_vel_ref);
+            }
+            roll_ctrl_torque = Roll_MIT.Roll_Kp * roll_err + roll_friction_torque + roll_dob_torque;
             Math_Constrain(&roll_ctrl_torque, -Roll_MIT.Roll_Max_Torque, Roll_MIT.Roll_Max_Torque);
 
             Update_Roll_Stall_Yield(delta_roll, roll_ctrl_torque, Roll_MIT.Roll_Max_Torque, Gripper_Control_Period_Ms);
             if (Roll_MIT.Stall_Yield_Triggered)
             {
+                Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, 0.0f);
                 roll_friction_torque = 0.0f;
                 roll_ctrl_torque = Roll_MIT.Roll_Kp * (Roll_Planner.Get_Position() - Now_Roll_Total_Radian);
                 Math_Constrain(&roll_ctrl_torque, -Roll_MIT.Roll_Max_Torque, Roll_MIT.Roll_Max_Torque);
@@ -557,6 +577,7 @@ void Class_Gripper::Compute_Roll_MIT_Output(Enum_Gripper_Clamp_Status clamp_stat
     {
         // OPENING 张开过渡态：使用独立高刚度与强阻尼锁止进入张开时的总角，避免被 M2006 撞限位推偏
         Roll_Planner.Reset(Clamp_Hold_Roll_Total_Radian, 0.0f, 0.0f);
+        Roll_DOB.Reset(Now_Roll_Gear_Omega_Radian, 0.0f);
         Roll_MIT.Stall_Timer_Ms = 0U;
         const float hold_err = Clamp_Hold_Roll_Total_Radian - Now_Roll_Total_Radian;
         roll_ctrl_torque = Roll_MIT.Roll_Hold_Kp * hold_err;

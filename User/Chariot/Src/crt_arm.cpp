@@ -63,6 +63,12 @@ void Class_Joint_DM_Motor::Init_Friction(float coulomb_torque, float viscous_coe
     Friction.Enable = enable;
 }
 
+void Class_Joint_DM_Motor::Init_DOB(float omega_o, float omega_f, float nominal_inertia,
+                                    float max_torque, float gain, bool enable)
+{
+    DOB.Init(omega_o, omega_f, nominal_inertia, max_torque, gain, enable);
+}
+
 float Class_Joint_DM_Motor::Compute_Friction_Torque(float ref_vel_rad_s) const
 {
     if (!Friction.Enable || (Friction.Coulomb_Torque <= 0.0f && Friction.Viscous_Coeff <= 0.0f))
@@ -106,6 +112,7 @@ void Class_Joint_DM_Motor::Reset_Planner()
 
 void Class_Joint_DM_Motor::Disable()
 {
+    DOB.Reset(Get_Joint_Omega(), 0.0f);
     Set_DM_Control_Status(DM_Motor_Control_Status_DISABLE);
     Set_MIT_K_P(0.0f);
     Set_MIT_K_D(0.0f);
@@ -114,13 +121,30 @@ void Class_Joint_DM_Motor::Disable()
     Set_Target_Torque(0.0f);
 }
 
-void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, float gravity_torque, float dynamic_torque)
+void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, float gravity_torque,
+                                            float dynamic_torque, bool use_dob)
 {
+    Math_Constrain(&pos_rad, Joint_Min_Radian, Joint_Max_Radian);
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(pos_rad);
     Set_Joint_Target_Omega(vel_rad_s);
     const float friction_ff = Compute_Friction_Torque(vel_rad_s);
-    Set_Joint_Target_Torque(gravity_torque * Gravity_Comp_Gain + dynamic_torque + friction_ff);
+    float dob_ff = 0.0f;
+    if (use_dob)
+    {
+        // Kp_Pos/Kd_Pos 为电机轴 MIT 增益，折算到关节输出轴需除以 Motor_To_Joint_Scale^2
+        const float now_q = Get_Joint_Radian();
+        const float now_qd = Get_Joint_Omega();
+        const float inv_s2 = 1.0f / (Motor_To_Joint_Scale * Motor_To_Joint_Scale);
+        const float tau_pd = (Kp_Pos * inv_s2) * (pos_rad - now_q) +
+                             (Kd_Pos * inv_s2) * (vel_rad_s - now_qd);
+        dob_ff = DOB.Update(tau_pd, now_qd, vel_rad_s, Control_Period_S);
+    }
+    else
+    {
+        DOB.Reset(Get_Joint_Omega(), vel_rad_s);
+    }
+    Set_Joint_Target_Torque(gravity_torque * Gravity_Comp_Gain + dynamic_torque + friction_ff + dob_ff);
     Set_MIT_K_P(Kp_Pos);
     Set_MIT_K_D(Kd_Pos);
 }
@@ -128,6 +152,7 @@ void Class_Joint_DM_Motor::Control_Position(float pos_rad, float vel_rad_s, floa
 void Class_Joint_DM_Motor::Control_Freedrive(float gravity_torque)
 {
     Reset_Planner();
+    DOB.Reset(Get_Joint_Omega(), 0.0f);
     Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
     Set_Joint_Target_Radian(Get_Joint_Radian());
     Set_Joint_Target_Omega(0.0f);
@@ -211,6 +236,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
             }
 
             // MIT 虚拟超前角柔顺顶向正向硬限位，避免高刚度撞击
+            DOB.Reset(Get_Joint_Omega(), 0.0f);
             Set_DM_Control_Status(DM_Motor_Control_Status_ENABLE);
             Set_Target_Angle(Get_Now_Angle() + Cali.Lead_Radian / Motor_To_Joint_Scale);
             Set_Target_Omega(0.0f);
@@ -241,7 +267,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
                     Cali_FSM.Set_Status(Joint_S2325_Cali_Status_RETURN_ZERO);
                     Reset_Planner();
                     Planner.Step(0.0f, static_cast<float>(period_ms) * 0.001f);
-                    Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque);
+                    Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque, 0.0f, false);
                 }
             }
             else
@@ -254,7 +280,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
         case Joint_S2325_Cali_Status_RETURN_ZERO:
         {
             Planner.Step(0.0f, static_cast<float>(period_ms) * 0.001f);
-            Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque);
+            Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque, 0.0f, false);
 
             if (Get_ErrorCode() == ERROR_Enabled &&
                 fabsf(Get_Joint_Radian()) <= Cali.Return_Zero_Tolerance_Radian &&
@@ -268,7 +294,7 @@ void Class_Joint_DM_S2325::Step_Calibration(uint32_t period_ms, float ff_torque)
         case Joint_S2325_Cali_Status_DONE:
         {
             Planner.Step(0.0f, static_cast<float>(period_ms) * 0.001f);
-            Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque);
+            Control_Position(Planner.Get_Position(), Planner.Get_Velocity(), ff_torque, 0.0f, false);
             break;
         }
 
@@ -343,18 +369,21 @@ void Class_RoboticArm::Init()
                      -0.78539f, 1.5708f, -1.0f / 2.0f);
     J1_Yaw_4340.Init_MIT(12.0f, 1.6f, 1.6f / 5.0f);
     J1_Yaw_4340.Init_Friction(2.39f, 0.84f, 0.05f);
+    J1_Yaw_4340.Init_DOB(18.0f, 36.0f, 0.35f, 3.50f, 0.90f, true);
     J1_Yaw_4340.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J2_Pitch_8009P.Init(&hfdcan1, DM_Motor_ID_0x02, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 20.0f, 12.5f,
                         0.0f, 1.7279f, 1.0f);
     J2_Pitch_8009P.Init_MIT(30.0f, 4.5f, 4.5f / 4.0f);
     J2_Pitch_8009P.Init_Friction(0.37f, 0.0f, 0.05f);
+    J2_Pitch_8009P.Init_DOB(10.0f, 20.0f, 1.25f, 1.80f, 0.85f, true);
     J2_Pitch_8009P.Init_Planner(1.5f, 4.0f, 45.0f, 8.0f);
 
     J3_Pitch_4340.Init(&hfdcan1, DM_Motor_ID_0x03, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 25.0f, 12.5f,
                        -3.1416f, 0.0f, 1.0f);
     J3_Pitch_4340.Init_MIT(45.0f, 5.0f, 5.0f / 5.0f);
     J3_Pitch_4340.Init_Friction(0.75f, 0.0f, 0.05f);
+    J3_Pitch_4340.Init_DOB(14.0f, 28.0f, 0.50f, 2.80f, 0.90f, true);
     J3_Pitch_4340.Init_Planner(1.5f, 5.0f, 70.0f, 8.0f);
 
     // J4 S2325 驱动器内置 GR 锁死为 19.2032，机械实际减速比为 25，用 Motor_To_Joint_Scale 补齐差值。
@@ -362,12 +391,14 @@ void Class_RoboticArm::Init()
                       -2.618f, 2.618f, 1.0f, Cali_J4_Timeout_Ms);
     J4_Roll_2325.Init_MIT(6.0f, 0.4f, 0.4f / 5.0f);
     J4_Roll_2325.Init_Friction(0.075f, 0.0f, 0.05f);
+    J4_Roll_2325.Init_DOB(10.0f, 20.0f, 0.020f, 0.35f, 0.85f, true);
     J4_Roll_2325.Init_Planner(2.5f, 8.0f, 110.0f, 10.0f);
 
     J5_Pitch_2325.Init(&hfdcan1, DM_Motor_ID_0x05, DM_Motor_Control_Method_MIT_POSITION, 20.0f, 10.0f, 12.5f,
                        -1.5708f, 1.5708f, 1.0f, Cali_J5_Timeout_Ms);
     J5_Pitch_2325.Init_MIT(20.0f, 0.3f, 0.3f / 5.0f);
     J5_Pitch_2325.Init_Friction(0.16f, 0.0f, 0.05f);
+    J5_Pitch_2325.Init_DOB(10.0f, 20.0f, 0.020f, 0.65f, 0.85f, true);
     J5_Pitch_2325.Init_Planner(2.5f, 8.0f, 110.0f, 10.0f);
 
     Gripper.Init(1.0f, 90.0f * DEG_TO_RAD);
@@ -582,7 +613,7 @@ void Class_RoboticArm::Hold_Cali_Prepare_Pose()
         joint->Planner.Set_V_Max(Cali_Prepare_Omega);
         joint->Planner.Step(prepare_radian[j], Control_Period_S);
         joint->Control_Position(joint->Planner.Get_Position(), joint->Planner.Get_Velocity(),
-                                Dynamics_Torque.gravity[j]);
+                                Dynamics_Torque.gravity[j], 0.0f, false);
     }
 }
 
