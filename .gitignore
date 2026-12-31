@@ -38,3 +38,7 @@ MDK-ARM/output/
 MDK-ARM/Sentry/
  # 忽略 VSCode 配置文件夹
 .vscode/
+ # 忽略本地测试输出与 Python 缓存
+Tools/test_outputs/
+__pycache__/
+*.pyc
